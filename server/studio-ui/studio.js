@@ -7,6 +7,12 @@ const panel=(title,...nodes)=>box("panel",...(title?[h("h2",title)]:[]),...nodes
 const titles={classic:"Classic",beat:"Beat the Bet",quickfire:"Quickfire",improv:"Improv",kids:"Just for Kids",multiplayer:"Room and connections",appearance:"Appearance",audio:"Audio and motion",tutorials:"Rules and tutorials",packs:"Categories",topics:"Naming cards",personal:"Personalised cards",wild:"Wild cards",surprises:"Kids surprises"};
 let edition="offline",record,draft,spec,page="overview",collection="topics",filter={text:"",level:"",pack:"",active:""},offset=0,dirty=false,meta={},timer=null,saveTimer;
 const drafts=new Map();
+const LEVELS=["Easy","Medium","Hard","Extreme"], TIMES=[30,45,60];
+let selected=new Set(),bulkUndo=null;
+function clearSelection(){selected.clear()}
+function resetFilters(){filter={text:"",level:"",pack:"",active:""};offset=0;clearSelection()}
+function goPage(key){page=key;status();render();window.scrollTo?.(0,0)}
+
 const draftKey=e=>"betonit.studio.draft."+e;
 const status=(txt="",bad=false)=>{$("status").textContent=txt;$("status").hidden=!txt;$("status").classList.toggle("error",bad)};
 async function api(path,body){
@@ -22,7 +28,7 @@ function stash(){
  try{localStorage.setItem(draftKey(edition),JSON.stringify({base:record.revision,config:draft}))}catch{}
 }
 function changed(){
- dirty=true;$("dirty").textContent="Unpublished edits";clearTimeout(saveTimer);saveTimer=setTimeout(stash,350);
+ bulkUndo=null;dirty=true;$("dirty").textContent="Unpublished edits";clearTimeout(saveTimer);saveTimer=setTimeout(stash,350);
 }
 window.addEventListener?.("beforeunload",()=>{if(dirty)stash()});
 function clean(){
@@ -45,7 +51,7 @@ async function openEdition(e,restore=true){
   try{if(saved.config.edition===e&&saved.config.schema===1&&saved.config.settings&&saved.config.cards){draft=saved.config;dirty=JSON.stringify(draft)!==JSON.stringify(data.config)}}catch{}
  }else if(saved&&saved.base!==data.revision)status("A newer version exists. The previous draft was not applied.",true);
  $("edition").value=edition;$("version").textContent="Published revision "+data.revision;$("dirty").textContent=dirty?"Unpublished edits":"No unpublished edits";
- page="overview";collection="topics";offset=0;render();status();
+ page="overview";collection="topics";resetFilters();bulkUndo=null;render();status();
 }
 function dialog(title,...nodes){
  $("dialogTitle").textContent=title;$("dialogBody").replaceChildren(...nodes);if(!$("dialog").open)$("dialog").showModal();
@@ -86,14 +92,18 @@ async function start(){
 function label(txt,input){const l=h("label",txt);l.append(input);return l}
 function inputFor(field,value,save){
  const type=field.type;
- if(type==="bool"){const e=h("input");e.type="checkbox";e.checked=value;e.onchange=()=>save(e.checked);return box("toggle",h("span",field.label),e)}
+ if(type==="bool"){const e=h("input");e.type="checkbox";e.checked=value;e.onchange=()=>save(e.checked);const l=h("label","","toggle");l.append(h("span",field.label),e);return l}
  if(type==="multi"){
   const area=box("checklist");for(const item of field.choices){const e=h("input");e.type="checkbox";e.checked=value.includes(item);e.onchange=()=>{if(e.checked)value=[...value,item];else value=value.filter(x=>x!==item);save(value.slice())};const l=h("label");l.append(e,h("span",titles[item]||item));area.append(l)}return box("",h("label",field.label),area);
  }
- if(type==="numbers"||type==="bounds"){
+ if(type==="bounds")return box("",h("label",field.label),...value.map((range,i)=>{
+  const group=rangeFields(TIMES[i],range,(pair)=>{const updated=clone(value);updated[i]=pair;value=updated;save(clone(updated))});
+  return group.node;
+ }));
+ if(type==="numbers"){
   const group=box("numbers"),v=clone(value);
-  const a=type==="bounds"?v.flat():v;
-  a.forEach((n,i)=>{const e=h("input");e.type="number";e.min=type==="bounds"?1:field.min;e.max=type==="bounds"?100:field.max;e.value=n;e.setAttribute("aria-label",field.label+" "+(i+1));e.onchange=()=>{a[i]=Number(e.value);save(type==="bounds"?[a.slice(0,2),a.slice(2,4),a.slice(4,6)]:a.slice())};group.append(e)});
+  const a=v;
+  a.forEach((n,i)=>{const e=h("input");e.type="number";e.min=field.min;e.max=field.max;e.value=n;e.setAttribute("aria-label",field.label+" "+(i+1));e.onchange=()=>{a[i]=Number(e.value);save(a.slice())};group.append(e)});
   return box("",h("label",field.label),group);
  }
  let e;
@@ -112,8 +122,13 @@ function inputFor(field,value,save){
 }
 function render(){
  clearInterval(timer);const nav=$("navigation");nav.replaceChildren();
- const pages=[["overview","Overview"],...Object.keys(spec.settings).map(k=>[k,titles[k]]),["cards","Card library"],["test","Test sandbox"],["versions","Versions & publishing"]];
- for(const [key,title] of pages)nav.append(button(title,()=>{page=key;status();render()},key===page?"active":""));
+ const pages=[["overview","Overview"],...Object.keys(spec.settings).map(k=>[k,titles[k]]),["targets","Naming targets"],["cards","Card library"],["test","Test sandbox"],["versions","Versions & publishing"]];
+ const mobile=$("mobileSection");mobile.replaceChildren();
+ for(const [key,title] of pages){
+  nav.append(button(title,()=>goPage(key),key===page?"active":""));
+  const option=h("option",title);option.value=key;mobile.append(option);
+ }
+ mobile.value=page;mobile.onchange=()=>goPage(mobile.value);
  const content=$("section");content.replaceChildren();
  const header=(title,copy)=>{$("pageTitle").textContent=title;$("subtitle").textContent=copy};
  if(page==="overview"){
@@ -122,8 +137,10 @@ function render(){
   for(const [c,rows] of Object.entries(draft.cards))stats.append(box("stat",h("strong",String(rows.filter(x=>x.enabled!==false).length)),h("span",titles[c]||c)));
   content.append(stats,panel("Manage changes",h("p","Choose a section to change settings. All changes are local drafts until published. The single-phone and multiplayer editions have separate configurations."),box("row",button("Import JSON",()=>$("importFile").click()),button("Validate draft",validateDraft),button("Discard draft",()=>confirm("Discard draft","Restore the configuration currently published for this edition?",async()=>{drafts.delete(edition);try{localStorage.removeItem(draftKey(edition))}catch{};dirty=false;await openEdition(edition,false)}),"danger"))),panel("Single-phone publishing",h("p","Export studio-config.json and replace that file in the single-phone repository, or connect it once to this Studio for future automatic updates."),
   button("Download connection file",()=>{if(location.protocol!=="https:")return status("Deploy Studio over HTTPS to link the public single-phone game.",true);download("studio-link.json",{url:location.origin+"/studio/offline.json"});status("Upload studio-link.json beside studio-config.json in the single-phone repository.")})));
+ }else if(page==="targets"){
+  header("Naming targets","Set naming-card target ranges by difficulty, in one place.");renderTargets(content);
  }else if(page==="cards"){
-  header("Card library","Search, edit, add and disable cards. Only enabled cards can be drawn.");renderCards(content);
+  header("Card library","Search, select and edit cards individually or in bulk.");renderCards(content);
  }else if(page==="versions"){
   header("Versions & publishing","Export a backup or restore an earlier published revision.");
   const list=box("history");for(const v of record.history){list.append(h("article"));list.lastChild.append(box("",h("strong","Revision "+v.revision),h("p",v.note||"Configuration update"),h("small",v.created?new Date(v.created*1000).toLocaleString():"Original release")),button("Restore",()=>confirm("Restore revision "+v.revision,"This creates a new publication from the chosen earlier settings. Your current draft will be replaced.",async()=>{await api(edition,{op:"restore",base:record.revision,revision:v.revision});drafts.delete(edition);try{localStorage.removeItem(draftKey(edition))}catch{};dirty=false;await openEdition(edition,false);page="versions";render();status("Restored as revision "+record.revision+".")})))}
@@ -136,6 +153,7 @@ function render(){
   content.append(panel("Settings",box("grid",...Object.entries(fields).map(([k,f])=>inputFor(f,group[k],v=>{group[k]=v;changed();if(page==="appearance")paintThemePreview()})))));
   if(page==="appearance"){content.append(panel("Theme preview",box("grid",h("div","","themeOriginal"),...(edition==="offline"?[h("div","","themePixel")]:[]))));paintThemePreview()}
   if(page==="tutorials"&&edition==="offline")renderTutorials(content);
+  if(page==="beat")content.append(panel("Naming targets",h("p","Manage target ranges for all naming cards across the four difficulties."),button("Set naming targets",()=>goPage("targets"))));
  }
 }
 function paintThemePreview(){
@@ -160,25 +178,165 @@ function renderTutorials(content){
 }
 const rowTitle=(r,c)=>r.title||r.topic||r.text||r.theme||r.line||c;
 function rowGroup(r){return r.pack!==undefined?draft.cards.packs[r.pack]?.theme||"Unknown":r.group||r.type||r.theme||""}
+// Bulk editing uses the existing config schema and keeps every untouched field intact.
+function rangeFields(seconds,initial=null,onChange=null,current=""){
+ const a=h("input"),b=h("input");
+ for(const el of [a,b]){el.type="number";el.step=1;el.inputMode="numeric"}
+ a.min=1;a.max=99;b.min=2;b.max=100;
+ a.placeholder="Unchanged";b.placeholder="Unchanged";
+ a.value=initial?initial[0]:"";b.value=initial?initial[1]:"";
+ const read=()=>{
+  if(a.value===""&&b.value==="")return null;
+  const lo=Number(a.value),hi=Number(b.value);
+  if(a.value===""||b.value===""||!Number.isInteger(lo)||!Number.isInteger(hi)||lo<1||hi>100||lo>=hi)throw Error(seconds+" seconds: enter both whole numbers, with a minimum of at least 1 and a larger maximum of at most 100.");
+  return [lo,hi];
+ };
+ if(onChange){a.oninput=b.oninput=()=>onChange([Number(a.value),Number(b.value)])}
+ const node=box("range-row",box("range-time",h("strong",seconds+" seconds"),...(current?[h("p",current,"legend")]:[])),box("range-inputs",label("Min",a),label("Max",b)));
+ return {node,read,inputs:[a,b]};
+}
+function rangeSummary(rows,i){
+ const singles=new Set(rows.map(r=>r.bounds[i].join("–")));
+ return singles.size===1?"Current: "+[...singles][0]:singles.size?"Current: mixed ("+singles.size+" ranges)":"No cards";
+}
+function undoControl(){
+ if(!bulkUndo)return [];
+ return [button("Undo last bulk edit",()=>{
+  const previous=bulkUndo;
+  draft.cards[previous.collection]=previous.rows;
+  changed();render();status("Last bulk edit undone.");$("status").scrollIntoView?.({block:"nearest"});
+ },"quiet")];
+}
+function commitBulk(c,next,message){
+ const before=draft.cards[c];
+ const candidate={...draft,cards:{...draft.cards,[c]:next}};
+ let warning="";
+ try{validateStudio(candidate,spec,record.config)}catch(e){warning=e.message}
+ draft=candidate;changed();bulkUndo={collection:c,rows:before};
+ render();status(message+(warning?"\nDraft needs attention before export or publishing: "+warning:""),!!warning);$("status").scrollIntoView?.({block:"nearest"});
+}
+function renderTargets(content){
+ const rows=draft.cards.topics,groups=[];
+ const list=box("target-grid");
+ for(const level of LEVELS){
+  const matching=rows.filter(r=>r.difficulty===level);
+  const fields=TIMES.map((time,i)=>rangeFields(time,null,null,rangeSummary(matching,i)));
+  groups.push({level,matching,fields});
+  const useAll=button("Copy 30s range to 45s and 60s",()=>{
+   for(const f of fields.slice(1))f.inputs.forEach((el,i)=>el.value=fields[0].inputs[i].value);
+  },"quiet");
+  list.append(panel("",box("panel-title",h("h2",level,"level "+level.toLowerCase()),h("span",matching.length+" cards","legend")),...fields.map(f=>f.node),useAll));
+ }
+ const error=h("p","","danger");error.setAttribute("role","alert");
+ const apply=button("Review target changes",()=>{
+  try{
+   const updates=new Map();
+   for(const {level,fields} of groups){
+    let pairs;
+    try{pairs=fields.map(f=>f.read())}catch(e){throw Error(level+" · "+e.message)}
+    if(pairs.some(Boolean))updates.set(level,pairs);
+   }
+   if(!updates.size)throw Error("Enter a minimum and maximum for at least one difficulty and time.");
+   const next=rows.map(r=>{
+    const pairs=updates.get(r.difficulty);
+    return pairs?{...r,bounds:r.bounds.map((range,i)=>pairs[i]||range)}:r;
+   });
+   const total=next.filter((r,i)=>JSON.stringify(r.bounds)!==JSON.stringify(rows[i].bounds)).length;
+   if(!total)throw Error("These ranges are already set. No changes needed.");
+   error.textContent="";
+   const summary=[...updates].map(([level,pairs])=>level+" — "+pairs.map((v,i)=>v?TIMES[i]+"s: "+v.join("–"):null).filter(Boolean).join(" · ")).join("\n");
+   confirm("Apply target changes",total+" naming cards will change in the "+(edition==="offline"?"single-phone":"multiplayer")+" draft. Includes disabled cards and all categories. Existing card-specific limits for the entered times will be replaced.\n\n"+summary,()=>{
+    commitBulk("topics",next,"Updated naming targets on "+total+" cards.");
+   });
+  }catch(e){error.textContent=e.message}
+ },"primary");
+ content.append(panel("Difficulty-wide editing",h("p","Enter both numbers for any time and difficulty you want to change. Leave both blank to keep existing card-specific ranges. The normal bet uses the minimum up to one below the maximum. Double Down can reach the maximum; modifiers may adjust the target."),h("p","These values affect generated naming targets, such as Beat the Bet. Classic bidding and the manual Quickfire timer keep their existing rules. Personal, Wild, Improv and Kids tasks keep their own target rules."),h("p","Some narrow topics have fewer possible answers. Replacing their ranges can make them harder to complete; use the card library for exceptions.","callout"),box("row",button("Open card library",()=>{collection="topics";resetFilters();goPage("cards")}),...undoControl())),list,panel("",error,apply));
+}
 function renderCards(content){
- const sel=h("select");for(const c of Object.keys(draft.cards)){const o=h("option",(titles[c]||c)+" · "+draft.cards[c].length);o.value=c;sel.append(o)}sel.value=collection;sel.onchange=()=>{collection=sel.value;offset=0;filter={text:"",level:"",pack:"",active:""};render()};
- const controls=box("row",sel,button("Add "+(collection==="packs"?"category":"card"),()=>editCard(-1),"primary"),button("Export CSV",exportCSV),button("Import CSV",()=>$("csvFile").click()));
- const search=h("input");search.type="search";search.placeholder="Search names, prompts and instructions";search.value=filter.text;
+ const sel=h("select");for(const c of Object.keys(draft.cards)){const o=h("option",(titles[c]||c)+" · "+draft.cards[c].length);o.value=c;sel.append(o)}sel.value=collection;sel.onchange=()=>{collection=sel.value;resetFilters();render()};
+ const controls=box("library-tools",label("Card collection",sel),box("row",button("Add "+(collection==="packs"?"category":"card"),()=>editCard(-1),"primary"),button("Export CSV",exportCSV),button("Import CSV",()=>$("csvFile").click())));
+ const search=h("input");search.type="search";search.placeholder="Search cards";search.value=filter.text;
  const select=(values,current,fn)=>{const s=h("select");for(const [v,n] of values){const o=h("option",n);o.value=v;s.append(o)}s.value=current;s.onchange=()=>{fn(s.value);offset=0;draw()};return s};
- const level=select([["","All difficulties"],...["Easy","Medium","Hard","Extreme"].map(x=>[x,x])],filter.level,v=>filter.level=v);
- const pack=select([["","All groups"],...new Set(draft.cards[collection].map(rowGroup))].map(x=>Array.isArray(x)?x:[x,x]),filter.pack,v=>filter.pack=v);
+ const fields=spec.cards[collection];
+ const level=select([["","All difficulties"],...LEVELS.map(x=>[x,x])],filter.level,v=>filter.level=v);
+ const pack=select([["","All groups"],...[...new Set(draft.cards[collection].map(rowGroup))].filter(Boolean).map(x=>[x,x])],filter.pack,v=>filter.pack=v);
  const state=select([["","All statuses"],["on","Enabled"],["off","Disabled"]],filter.active,v=>filter.active=v);
- const output=box("");content.append(panel("",controls,box("filters",search,level,pack,state),output));
+ const output=box("library-results");
+ const filters=box("filters",label("Search",search),...(fields.difficulty?[label("Difficulty",level)]:[]),label("Group",pack),...(fields.enabled?[label("Status",state)]:[]));
+ const canSelect=!!fields.enabled; // Categories are indexed references and remain individually editable.
+ content.append(panel("",controls,filters,box("row",...(fields.bounds?[button("Edit targets by difficulty",()=>goPage("targets"))]:[]),...undoControl()),output));
  search.oninput=()=>{filter.text=search.value;offset=0;draw()};
  function draw(){
   const rows=draft.cards[collection].map((row,i)=>({row,i})).filter(({row})=>(!filter.level||row.difficulty===filter.level)&&(!filter.pack||rowGroup(row)===filter.pack)&&(!filter.active||(row.enabled===false?"off":"on")===filter.active)&&JSON.stringify(row).toLowerCase().includes(filter.text.toLowerCase()));
   offset=Math.max(0,Math.min(offset,Math.floor(Math.max(0,rows.length-1)/25)*25));
-  const table=h("table"),thead=h("thead"),head=h("tr"),body=h("tbody");for(const s of ["Card","Group","Difficulty","Status",""])head.append(h("th",s));thead.append(head);table.append(thead,body);
-  for(const {row,i} of rows.slice(offset,offset+25)){const tr=h("tr"),action=h("td");action.append(button("Edit",()=>editCard(i)));tr.append(h("td",rowTitle(row,collection)),h("td",String(rowGroup(row))),h("td",row.difficulty||"—","level "+(row.difficulty||"").toLowerCase()),h("td",row.enabled===false?"Disabled":row.adult?"18+":"Enabled",row.enabled===false?"muted":"positive"),action);body.append(tr)}
-  const prev=button("Previous",()=>{offset-=25;draw()}),next=button("Next",()=>{offset+=25;draw()});prev.disabled=offset===0;next.disabled=offset+25>=rows.length;
-  output.replaceChildren(box("tablewrap",table),box("pagination",prev,h("span",(rows.length?offset+1:0)+"–"+Math.min(rows.length,offset+25)+" of "+rows.length),next));
+  const visible=rows.slice(offset,offset+25),selectionInfo=h("strong"),list=box("card-list"),checks=[];
+  const edit=button("Edit selected",()=>bulkEdit([...selected]),"primary");
+  const selectPage=button("Select page",()=>{visible.forEach(({i})=>selected.add(i));sync()});
+  const selectAll=button("Select all "+rows.length+" matches",()=>{rows.forEach(({i})=>selected.add(i));sync()});
+  const clear=button("Clear selection",()=>{clearSelection();sync()},"quiet");
+  function sync(){
+   const matching=rows.filter(({i})=>selected.has(i)).length;
+   selectionInfo.textContent=selected.size+" selected"+(selected.size>matching?" · "+(selected.size-matching)+" outside current filters":"");
+   edit.disabled=!selected.size;clear.disabled=!selected.size;
+   selectPage.disabled=!visible.some(({i})=>!selected.has(i));selectAll.disabled=!rows.some(({i})=>!selected.has(i));
+   for(const [i,check,item] of checks){check.checked=selected.has(i);item.classList.toggle("selected",check.checked)}
+  }
+  for(const {row,i} of visible){
+   const item=box("library-card");
+   const title=h("strong",rowTitle(row,collection),"library-title");
+   if(canSelect){
+    const check=h("input");check.type="checkbox";check.setAttribute("aria-label","Select "+rowTitle(row,collection));check.onchange=()=>{if(check.checked)selected.add(i);else selected.delete(i);sync()};
+    const l=h("label","","card-pick");l.append(check,title);item.append(l);checks.push([i,check,item]);
+   }else item.append(title);
+   const details=box("card-meta",h("span",String(rowGroup(row)),"muted"),...(row.difficulty?[h("span",row.difficulty,"level "+row.difficulty.toLowerCase())]:[]),...(row.bounds?[h("span","30s: "+row.bounds[0].join("–"),"muted")]:[]));
+   const adult=row.adult||draft.cards.packs[row.pack]?.adult;
+   item.append(details,box("card-state",h("span",row.enabled===false?"Disabled":"Enabled",row.enabled===false?"muted":"positive"),...(adult?[h("span","18+","adult-mark")]:[])),button("Edit",()=>editCard(i),"quiet edit-one"));list.append(item);
+  }
+  if(!visible.length)list.append(h("p","No cards match these filters. Try a different search.","empty-list"));
+  const prev=button("Previous",()=>{offset-=25;draw();output.scrollIntoView?.({block:"start"})}),next=button("Next",()=>{offset+=25;draw();output.scrollIntoView?.({block:"start"})});prev.disabled=offset===0;next.disabled=offset+25>=rows.length;
+  const pagination=()=>box("pagination",prev,h("span",(rows.length?offset+1:0)+"–"+Math.min(rows.length,offset+25)+" of "+rows.length),next);
+  output.replaceChildren(...(canSelect?[box("selection-panel",box("selection-top",selectionInfo,edit),box("selection-actions",selectPage,selectAll,clear),h("p","Selections stay checked when you change page or filters.","legend"))]:[]),list,pagination());sync();
  }
  draw()
+}
+function bulkEdit(indices){
+ const c=collection,rows=draft.cards[c],fields=spec.cards[c],ids=new Set(indices.filter(i=>rows[i]));
+ if(!ids.size)return;
+ const chosen={},controls=[];
+ for(const key of ["enabled","difficulty","pack","modes"]){
+  if(!fields[key])continue;
+  const active=h("input");active.type="checkbox";
+  let value=clone(rows[indices[0]][key]);
+  const editor=inputFor(fields[key],value,v=>{value=v});
+  const name=h("label","","bulk-toggle");name.append(active,h("strong","Change "+({enabled:"card status",difficulty:"difficulty",pack:"category",modes:"available game modes"}[key])));
+  editor.hidden=true;active.onchange=()=>editor.hidden=!active.checked;
+  controls.push(box("bulk-field",name,editor));chosen[key]=()=>active.checked?{value}:null;
+ }
+ let bounds=null;
+ if(fields.bounds){
+  const matching=indices.map(i=>rows[i]),ranges=TIMES.map((t,i)=>rangeFields(t,null,null,rangeSummary(matching,i)));
+  bounds=()=>ranges.map(f=>f.read());
+  controls.push(box("bulk-field",h("h3","Naming targets"),h("p","Enter both values for any time to replace. Leave both blank to keep each card’s range."),...ranges.map(f=>f.node)));
+ }
+ const error=h("p","","danger");error.setAttribute("role","alert");
+ const review=button("Review changes",()=>{
+  try{
+   const patch=Object.fromEntries(Object.entries(chosen).map(([k,f])=>[k,f()]).filter(([,v])=>v).map(([k,v])=>[k,v.value]));
+   const pairs=bounds?.();
+   if(!Object.keys(patch).length&&!pairs?.some(Boolean))throw Error("Choose at least one field to change.");
+   if(patch.pack!==undefined&&!draft.cards.packs[patch.pack]?.adult&&[...ids].some(i=>draft.cards.packs[rows[i].pack]?.adult))throw Error("To keep family play safe, review 18+ cards individually before moving them into a family category.");
+   const next=rows.map((r,i)=>ids.has(i)?{...r,...patch,...(pairs?.some(Boolean)?{bounds:r.bounds.map((range,j)=>pairs[j]||range)}:{})}:r);
+   const count=next.filter((r,i)=>JSON.stringify(r)!==JSON.stringify(rows[i])).length;
+   if(!count)throw Error("The selected cards already have these values.");
+   const preview=Object.entries(patch).map(([k,v])=>fields[k].label+": "+(k==="pack"?draft.cards.packs[v].theme:Array.isArray(v)?v.join(", "):typeof v==="boolean"?(v?"Enabled":"Disabled"):v));
+   if(pairs)preview.push(...pairs.map((v,i)=>v?TIMES[i]+"s: "+v.join("–"):null).filter(Boolean));
+   error.textContent="";
+   confirm("Apply bulk edit",count+" of "+ids.size+" selected cards will change in this edition’s draft. All other cards and fields stay unchanged.\n\n"+preview.join("\n"),()=>{
+    clearSelection();commitBulk(c,next,"Updated "+count+" selected cards.");
+   });
+  }catch(e){error.textContent=e.message}
+ },"primary");
+ dialog("Edit "+ids.size+" selected cards",h("p","Only the fields you choose will change. Unchecked options and blank target ranges keep their current values."),...controls,error,box("row",button("Cancel",()=>$("dialog").close()),review));
 }
 function editCard(index){
  const c=collection,fields=spec.cards[c],rows=draft.cards[c];
@@ -201,7 +359,7 @@ function editCard(index){
   changed();$("dialog").close();render();status("Draft card saved. Validate before publishing.")
  };
  const actions=[button("Save card",()=>apply(),"primary")];
- if(index>=0&&c!=="packs"){actions.push(button("Duplicate",()=>apply(true)),button("Delete from draft",()=>{if(window.confirm("Delete this card from the draft?")){rows.splice(index,1);changed();$("dialog").close();render()}},"danger"))}
+ if(index>=0&&c!=="packs"){actions.push(button("Duplicate",()=>apply(true)),button("Delete from draft",()=>{if(window.confirm("Delete this card from the draft?")){rows.splice(index,1);clearSelection();changed();$("dialog").close();render()}},"danger"))}
  dialog(index<0?"Add to "+(titles[c]||c):"Edit "+(titles[c]||c),box("editor",edit,preview),box("row",...actions));
 }
 function csvQuote(v){let x=String(typeof v==="object"?JSON.stringify(v):v??"");if(typeof v==="string"&&/^[=+@\-\t\r]/.test(x))x="'"+x;return '"'+x.replaceAll('"','""')+'"'}
@@ -221,11 +379,11 @@ $("csvFile").onchange=async()=>{
   const rows=lines.filter(r=>r.some(Boolean)).map((r,i)=>{if(r.length!==head.length)throw Error("Row "+(i+2)+" has missing columns");return Object.fromEntries(head.map((k,j)=>{const type=fields[k].type;let v=r[j];if(/^'[=+@\-\t\r]/.test(v))v=v.slice(1);if(["int","pack"].includes(type))v=Number(v);if(type==="bool"){if(!["true","false"].includes(v.toLowerCase()))throw Error("Use true or false for "+k);v=v.toLowerCase()==="true"}if(["multi","bounds","numbers"].includes(type))v=JSON.parse(v);return [k,v]}))});
   if(collection==="packs"&&(rows.length!==draft.cards.packs.length||rows.some((r,i)=>r.theme!==draft.cards.packs[i].theme)))throw Error("Category CSV must keep names and order to preserve card references. Edit category names in Studio.");
   const test=clone(draft);test.cards[collection]=rows;validateStudio(test,spec,record.config);
-  confirm("Replace "+rows.length+" draft rows","This replaces the selected collection in your draft only.",()=>{draft=test;changed();render();status("Imported "+rows.length+" rows.")})
+  confirm("Replace "+rows.length+" draft rows","This replaces the selected collection in your draft only.",()=>{draft=test;clearSelection();changed();render();status("Imported "+rows.length+" rows.")})
  }catch(e){status(e.message,true)}finally{$("csvFile").value=""}
 };
 $("importFile").onchange=async()=>{
- try{const file=$("importFile").files[0];if(!file)return;if(file.size>4000000)throw Error("File too large.");const incoming=JSON.parse(await file.text());validateStudio(incoming,spec,record.config);await api(edition,{op:"validate",config:incoming});confirm("Import configuration","Replace the draft for this edition? The published version stays unchanged.",()=>{draft=incoming;changed();render();status("Imported configuration.")})}catch(e){status(e.message,true)}finally{$("importFile").value=""}
+ try{const file=$("importFile").files[0];if(!file)return;if(file.size>4000000)throw Error("File too large.");const incoming=JSON.parse(await file.text());validateStudio(incoming,spec,record.config);await api(edition,{op:"validate",config:incoming});confirm("Import configuration","Replace the draft for this edition? The published version stays unchanged.",()=>{draft=incoming;clearSelection();changed();render();status("Imported configuration.")})}catch(e){status(e.message,true)}finally{$("importFile").value=""}
 };
 async function validateDraft(){
  try{validateStudio(draft,spec,record.config);await api(edition,{op:"validate",config:draft});status("Draft is valid and ready to publish.")}catch(e){status(e.message,true)}
