@@ -6,3 +6,5 @@ pid=$!
 trap 'kill "$pid"' EXIT
 sleep 1
 node tests/client.cjs http://127.0.0.1:18731/
+
+node tests/studio-client.cjs

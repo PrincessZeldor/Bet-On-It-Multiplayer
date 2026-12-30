@@ -1,3 +1,7 @@
+# Bet On It! Multiplayer · Developer Studio v1.2.0
+
+**Read START-HERE.md first** for installation, private Studio login, independent editions, storage and publishing instructions. The following is the existing Beat the Bet gameplay and room guide from v1.1.0.
+
 # Bet On It! Multiplayer · v1.1.0
 ## Milestone 2 — Beat the Bet
 
