@@ -20,6 +20,15 @@ SCHEMA["multiplayer"]["settings"]["classic"]=copy.deepcopy(SCHEMA["offline"]["se
 def classic_defaults():
     return {k:copy.deepcopy(f["default"]) for k,f in SCHEMA["multiplayer"]["settings"]["classic"].items()}
 DEFAULTS["multiplayer"]["settings"].setdefault("classic",classic_defaults())
+GUIDE_OPTIONS = {
+    "welcome": "Welcome new devices in the lobby",
+    "introductions": "Show the illustrated guide before each match",
+    "guided": "Guide each player through new roles",
+    "mechanics": "Explain new special cards before play",
+}
+for key, label in GUIDE_OPTIONS.items():
+    SCHEMA["multiplayer"]["settings"]["tutorials"][key]=dict(label=label,type="bool",default=True)
+    DEFAULTS["multiplayer"]["settings"]["tutorials"][key]=True
 ACTIVE={e:(0,d) for e,d in DEFAULTS.items()}
 LEVELS=('Easy','Medium','Hard','Extreme')
 OFFLINE_ORIGIN='https://princesszeldor.github.io'
@@ -51,6 +60,9 @@ def validate(data,edition):
     cfg=data['settings'];cards=data['cards']
     if edition=='multiplayer' and isinstance(cfg,dict):
         cfg.setdefault('classic',classic_defaults())
+        if isinstance(cfg.get('tutorials'),dict):
+            for key in GUIDE_OPTIONS:
+                cfg['tutorials'].setdefault(key,True)
     check(isinstance(cfg,dict) and set(cfg)==set(spec['settings']),'Settings sections do not match.')
     check(isinstance(cards,dict) and set(cards)==set(spec['cards']),'Card collections do not match.')
     packs=cards['packs']
