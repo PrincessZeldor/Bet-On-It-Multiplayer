@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: bet-on-it-multiplayer
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server/main.py
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "1"
+      - key: PYTHON_VERSION
+        value: 3.12.11
