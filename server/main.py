@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 from beat import Match, Reject, require, PACKS
 import studio
+from classic import Classic
+from guidance import Guidance
 from aiohttp import web, WSMsgType
 from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
 
@@ -70,8 +72,10 @@ class Room:
         self.rules=self.profile["settings"]["multiplayer"]
         self.host = None
         self.locked = False
+        self.mode = "beat"
         self.stage = "lobby"
         self.game = None
+        self.guide = None
         self.seats = {}
         self.revision = 0
         self.link = origin+"/#join="+self.code
@@ -119,7 +123,7 @@ class Room:
         return dict(stage=self.stage,type="room",code=self.code,host=self.host,locked=self.locked,revision=self.revision,
                     seats=[p.public() for p in self.seats.values()],
                     limits=self.rules,preferences={k:self.profile["settings"][k] for k in ("appearance","audio","tutorials")},
-                    beat=self.profile["settings"]["beat"],allReady=len(playing)>=2 and all(p.ready and p.socket is not None for p in playing))
+                    mode=self.mode,classic=self.profile["settings"]["classic"],beat=self.profile["settings"]["beat"],allReady=len(playing)>=2 and all(p.ready and p.socket is not None for p in playing))
 
     async def push(self):
         self.revision+=1
@@ -130,7 +134,7 @@ class Room:
         async def send(p):
             ws=p.socket
             if ws is None:return
-            data=json.dumps(dict(base,game=self.game.public(p.sid,now) if self.game else None))
+            data=json.dumps(dict(base,guide=self.guide.public(p.sid) if self.guide else None,game=self.game.public(p.sid,now) if self.game else None))
             try:
                 await asyncio.wait_for(ws.send_str(data),2)
             except (ConnectionError,asyncio.TimeoutError,RuntimeError):
@@ -150,24 +154,34 @@ class Room:
             require(p.sid==self.host,"Only the host can set up a game.")
             if op=="lobby":
                 self.game=None
+                self.guide=None
                 self.stage="lobby"
             elif op=="replay":
                 require(self.game and self.game.phase=="final","Finish the match first.")
-                self.game=Match(self,self.game.cfg)
+                self.game=type(self.game)(self,self.game.cfg)
             elif op=="choose":
                 require(self.stage in ("lobby","setup") and self.snapshot()["allReady"],"Wait for everyone to be ready.")
                 self.stage="choose"
             elif op=="setup":
-                require(self.stage=="choose" and self.profile["settings"]["beat"]["enabled"],"That mode is not available.")
+                mode=m.get("mode","beat")
+                require(self.stage=="choose" and mode in ("beat","classic") and self.profile["settings"][mode]["enabled"],"That mode is not available.")
+                self.mode=mode
                 self.stage="setup"
             else:
                 require(self.stage=="setup" and self.snapshot()["allReady"],"Wait for everyone to be ready.")
-                self.game=Match(self,m.get("config"))
+                self.game=(Classic if self.mode=="classic" else Match)(self,m.get("config"))
                 self.stage="play"
-        elif op in ("bet","count","mark","check","next","pause","skip","end","swap"):
+            if op in ("start","replay"):
+                self.guide=Guidance(self)
+        elif op in ("learn","guidance"):
+            require(self.guide is not None,"No game running.")
+            self.guide.action(p.sid,m)
+        elif op in ("difficulty","lockBid","go","acceptWild","bet","count","mark","check","next","pause","skip","end","swap"):
             require(self.game is not None,"No game running.")
             now=clock()
             if self.game.sync(self,now):await self.push()
+            if op not in ("pause","skip","end") and self.guide and m.get("turn")==self.game.key:
+                require(not self.guide.pending()[0],"Wait for the other players to finish the guide.")
             self.game.act(self,p,m,now)
         elif op=="ready":
             require(self.stage=="lobby","Return to the lobby first.")
@@ -331,7 +345,7 @@ async def maintenance(app):
 
 
 async def health(req):
-    return web.json_response({"ok":True,"version":"1.2.0-studio"})
+    return web.json_response({"ok":True,"version":"1.3.5-tutorials"})
 
 
 async def index(req):
