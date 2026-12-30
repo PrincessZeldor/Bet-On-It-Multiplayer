@@ -11,6 +11,7 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from beat import Match, Reject, require, PACKS
+import studio
 from aiohttp import web, WSMsgType
 from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
 
@@ -65,6 +66,8 @@ class Room:
             if self.code not in rooms:
                 break
         self.created = clock()
+        self.profile=studio.active("multiplayer")
+        self.rules=self.profile["settings"]["multiplayer"]
         self.host = None
         self.locked = False
         self.stage = "lobby"
@@ -98,12 +101,12 @@ class Room:
         return p
 
     def check_space(self, watching):
-        require(sum(p.watching==watching for p in self.seats.values()) < (8 if watching else 12),
-                "No more spectator spaces." if watching else "All 12 player spaces are taken. You can still watch.")
+        require(sum(p.watching==watching for p in self.seats.values()) < (self.rules["spectators"] if watching else self.rules["players"]),
+                "No more spectator spaces." if watching else f'All {self.rules["players"]} player spaces are taken. You can still watch.')
 
     def elect(self, now):
         host = self.seats.get(self.host)
-        if host and (host.socket is not None or now-host.away<HOST_GRACE):
+        if host and (host.socket is not None or now-host.away<self.rules["hostGrace"]):
             return
         online = [p for p in self.seats.values() if p.socket is not None]
         if online:
@@ -115,14 +118,15 @@ class Room:
         playing = [p for p in self.seats.values() if not p.watching]
         return dict(stage=self.stage,type="room",code=self.code,host=self.host,locked=self.locked,revision=self.revision,
                     seats=[p.public() for p in self.seats.values()],
-                    allReady=len(playing)>=2 and all(p.ready and p.socket is not None for p in playing))
+                    limits=self.rules,preferences={k:self.profile["settings"][k] for k in ("appearance","audio","tutorials")},
+                    beat=self.profile["settings"]["beat"],allReady=len(playing)>=2 and all(p.ready and p.socket is not None for p in playing))
 
     async def push(self):
         self.revision+=1
         now=clock()
         if self.game:self.game.sync(self,now)
         base=self.snapshot()
-        if self.stage=="setup":base["packs"]=PACKS
+        if self.stage=="setup":base["packs"]=self.profile["cards"]["packs"]
         async def send(p):
             ws=p.socket
             if ws is None:return
@@ -154,7 +158,7 @@ class Room:
                 require(self.stage in ("lobby","setup") and self.snapshot()["allReady"],"Wait for everyone to be ready.")
                 self.stage="choose"
             elif op=="setup":
-                require(self.stage=="choose","Choose a mode first.")
+                require(self.stage=="choose" and self.profile["settings"]["beat"]["enabled"],"That mode is not available.")
                 self.stage="setup"
             else:
                 require(self.stage=="setup" and self.snapshot()["allReady"],"Wait for everyone to be ready.")
@@ -217,7 +221,7 @@ async def sweep():
                 continue
             before=(len(r.seats),r.host)
             for p in list(r.seats.values()):
-                if p.socket is None and now-p.away>=SEAT_GRACE:
+                if p.socket is None and now-p.away>=r.rules["seatGrace"]:
                     r.seats.pop(p.sid)
             if not r.seats:
                 await r.end()
@@ -264,7 +268,7 @@ async def channel(req):
                 key=m.get("token")
                 require(isinstance(key,str) and key.isascii(),"Rejoin from the room link.")
                 p=next((s for s in r.seats.values() if secrets.compare_digest(s.token,key)),None)
-                require(p and (p.socket is not None or clock()-p.away<SEAT_GRACE),"Your seat expired. Join again.")
+                require(p and (p.socket is not None or clock()-p.away<r.rules["seatGrace"]),"Your seat expired. Join again.")
             old=p.socket
             p.socket=ws
             if old is not None:
@@ -327,7 +331,7 @@ async def maintenance(app):
 
 
 async def health(req):
-    return web.json_response({"ok":True,"version":"1.1.0-beat"})
+    return web.json_response({"ok":True,"version":"1.2.0-studio"})
 
 
 async def index(req):
@@ -335,7 +339,8 @@ async def index(req):
 
 
 def application():
-    app=web.Application()
+    app=web.Application(client_max_size=4*1024*1024)
+    studio.register(app)
     app.cleanup_ctx.append(maintenance)
     app.router.add_get("/health",health)
     app.router.add_get("/live",channel)

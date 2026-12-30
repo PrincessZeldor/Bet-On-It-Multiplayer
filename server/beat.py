@@ -2,6 +2,7 @@
 import json
 import random
 import secrets
+from studio import active
 from pathlib import Path
 
 CARDS = json.loads(Path(__file__).with_name("cards.json").read_text())
@@ -24,32 +25,40 @@ def require(ok, message):
         raise Reject(message)
 
 
-def settings(data):
+def settings(data,profile=None):
+    profile=profile or active("multiplayer")
+    opt=profile["settings"]["beat"]
+    packs=profile["cards"]["packs"]
+    standard=[i for i,p in enumerate(packs) if not p["adult"]]
     require(isinstance(data,dict),"Choose your game settings.")
     mode=data.get("mode")
     rounds=data.get("rounds")
     require(mode in ("standard","wild","custom"),"Choose a preset.")
     require(type(rounds) is int and 0<=rounds<=10,"Choose 1–10 turns each or Endless.")
-    cfg=dict(mode=mode,rounds=rounds,packs=STANDARD,seconds=30,personal=True,extreme=True,
-             specials=15,wild=10 if mode=="wild" else 0)
+    cfg=dict(mode=mode,rounds=rounds,packs=standard,seconds=opt["seconds"],personal=opt["personal"],extreme=opt["extreme"],
+             specials=opt["specials"],wild=opt["wilds"] if mode=="wild" else 0)
     if mode=="custom":
         ids=data.get("packs")
-        require(isinstance(ids,list) and ids and all(type(i) is int and 0<=i<len(PACKS) for i in ids),"Pick at least one category.")
+        require(isinstance(ids,list) and ids and all(type(i) is int and 0<=i<len(packs) for i in ids),"Pick at least one category.")
         cfg["packs"]=sorted(set(ids))
-        require(data.get("adult") is True or all(i in STANDARD for i in ids),"Enable 18+ packs first.")
+        require(data.get("adult") is True or all(i in standard for i in ids),"Enable 18+ packs first.")
         for key,options in [("seconds",[30,45,60]),("specials",[0,15,30]),("wild",[0,10,20])]:
             require(type(data.get(key)) is int and data[key] in options,"Invalid "+key)
             cfg[key]=data[key]
         for key in ("personal","extreme"):
             require(type(data.get(key)) is bool,"Invalid option.")
             cfg[key]=data[key]
-    cfg["adult"]=any(i not in STANDARD for i in cfg["packs"])
+    cfg["adult"]=any(i not in standard for i in cfg["packs"])
     return cfg
 
 
 class Match:
     def __init__(self, room, data):
-        self.cfg=settings(data)
+        self.profile=getattr(room,"profile",None) or active("multiplayer")
+        self.opt=self.profile["settings"]["beat"]
+        require(self.opt["enabled"],"Beat the Bet is temporarily unavailable.")
+        self.cards=self.profile["cards"]
+        self.cfg=settings(data,self.profile)
         self.ids=[s.sid for s in room.seats.values() if not s.watching]
         require(len(self.ids)>=2 and all(room.seats[i].socket is not None for i in self.ids),"Wait for all players to connect.")
         self.names={i:room.seats[i].name for i in self.ids}
@@ -64,7 +73,7 @@ class Match:
 
     def pick(self,deck):
         if not self.bags.get(deck):
-            choices=[c for c in CARDS[deck] if (self.cfg["extreme"] or c["difficulty"]!="Extreme")
+            choices=[c for c in self.cards[deck] if c.get("enabled",True) and (self.cfg["extreme"] or c["difficulty"]!="Extreme")
                      and (deck!="topics" or c["pack"] in self.cfg["packs"])
                      and (deck!="personal" or self.cfg["adult"] or not c["adult"])]
             random.shuffle(choices)
@@ -85,13 +94,15 @@ class Match:
         self.kind="topics"
         if not regular:
             if (self.cfg["personal"] and self.turn>0
-                and not self.previous_personal and random.randrange(100)<15):
+                and not self.previous_personal and random.randrange(100)<self.opt["personalChance"]):
                 self.kind="personal"
             elif random.randrange(100)<self.cfg["wild"]:
                 self.kind="wild"
             elif random.randrange(100)<self.cfg["specials"]:
-                self.mod=random.choice([m for m in RULES if m!="Tag Team" or len(self.ids)>=3])
-                self.rule=RULES[self.mod]
+                pool=[m for m in self.opt["modifiers"] if m!="Tag Team" or len(self.ids)>=3]
+                if pool:
+                    self.mod=random.choice(pool)
+                    self.rule=RULES[self.mod] if self.mod!="Time Bonus" else f'{self.opt["bonusSeconds"]} extra seconds are on the clock.'
         self.previous_personal=self.kind=="personal"
         c=self.card=self.pick(self.kind)
         if self.kind=="wild":
@@ -104,18 +115,18 @@ class Match:
             self.rule="Only count answers everyone agrees on." if group else "The judge decides what is true about them."
             lo,hi=([ (3,5),(2,4),(2,3),(1,3)] if group else [(3,6),(3,5),(2,4),(1,3)])[["Easy","Medium","Hard","Extreme"].index(c["difficulty"])]
         else:
-            lo,hi=c["bounds"][[30,45,60].index(self.seconds)]
+            lo,hi=c["bounds"][0 if self.seconds<45 else 1 if self.seconds<60 else 2]
         if self.mod=="Lightning":
             self.seconds//=2
             hi=max(2,int(hi*.7))
             lo=min(lo,hi-1)
         if self.mod=="Time Bonus":
-            self.seconds+=10
+            self.seconds+=self.opt["bonusSeconds"]
         if self.mod=="Tag Team":
             self.helper=self.ids[(self.ids.index(self.player)+2)%len(self.ids)]
             self.rule=f"{self.names[self.player]} and {self.names[self.helper]} alternate answers. Only {self.names[self.player]} scores."
         self.base=random.randrange(lo,hi)
-        self.raised=min(hi,self.base+(self.base+2)//3)
+        self.raised=min(hi,self.base+max(1,(self.base*self.opt["raisePercent"]+99)//100))
 
     def left(self,now):
         if self.frozen is not None:return self.frozen
@@ -175,7 +186,7 @@ class Match:
             if self.kind=="wild" and self.double:self.seconds//=2
             self.target=self.raised if self.double else self.base
             self.phase="countdown"
-            self.deadline=now+3
+            self.deadline=now+self.opt["countdown"]
             return
         if op=="swap":
             require(self.kind=="personal" and p.sid in (self.player,self.judge) and self.phase in ("live","bet"),"Cannot swap this card.")
@@ -199,8 +210,12 @@ class Match:
         elif op=="mark":
             require(type(m.get("success")) is bool,"Choose Yes or No.")
             require(not self.card.get("memory") or self.phase=="judge","Check the list first.")
-            self.delta=(2 if m["success"] else -1)*(2 if self.double else 1)
-            self.scores[self.player]+=self.delta
+            prefix="double" if self.double else "accept"
+            self.delta=self.opt[prefix+"Win"] if m["success"] else -self.opt[prefix+"Loss"]
+            before=self.scores[self.player]
+            self.scores[self.player]=before+self.delta if self.opt["negative"] else max(0,before+self.delta)
+            self.delta=self.scores[self.player]-before
+            self.success=m["success"]
             self.phase="result"
             self.deadline=None
         else:
@@ -217,17 +232,17 @@ class Match:
         g=dict(phase=self.phase,scores=self.scores,names=self.names,key=self.key,player=self.player,judge=self.judge,
                round=min(self.turn//len(self.ids)+1,self.cfg["rounds"] or self.turn+1),rounds=self.cfg["rounds"],helper=self.helper,
                paused=self.frozen is not None,manual=self.manual,missing=self.blocked,
-               seconds=self.seconds,remaining=round(self.left(now)*1000),adult=self.cfg["adult"])
+               seconds=self.seconds,countdown=self.opt["countdown"],stakes={k:self.opt[k] for k in ("acceptWin","acceptLoss","doubleWin","doubleLoss")},remaining=round(self.left(now)*1000),adult=self.cfg["adult"])
         if self.phase=="final":return g
         if self.phase=="result":
-            return dict(g,delta=self.delta,upNext=self.queue[1] if len(self.queue)>1 else None)
+            return dict(g,delta=self.delta,success=self.success,upNext=self.queue[1] if len(self.queue)>1 else None)
         g.update(kind=self.kind,modifier=self.mod,rule=self.rule,base=self.base,raised=self.raised,
                  target=self.target,double=self.double,count=self.count)
         if self.phase in ("bet","countdown") or self.frozen is not None:return g
         c=self.card
         g["level"]=c["difficulty"]
         if self.kind=="topics":
-            g.update(theme=PACKS[c["pack"]]["theme"],prompt=c["title"],hint=c["hint"])
+            g.update(theme=self.cards["packs"][c["pack"]]["theme"],prompt=c["title"],hint=c["hint"])
         elif self.kind=="personal":
             g.update(theme=self.mod,prompt=c["text"].replace("@",self.names[self.judge]),hint=self.rule)
         else:
