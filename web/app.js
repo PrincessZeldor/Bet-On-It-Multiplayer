@@ -156,6 +156,7 @@ function render(){
  }
  $("status").textContent=!person(state.host)?.online?"Waiting for the host to reconnect…":state.allReady?"Everyone’s ready!":players.length<2?"Invite another player to test the room.":players.filter(p=>p.ready&&p.online).length+" of "+players.length+" ready";
  $("choose").hidden=!host||!state.allReady;
+ firstVisit();
  if(managing&&$("modal").open){if(host)manage();else $("modal").close()}
 }
 function dialog(title,...nodes){
@@ -260,7 +261,7 @@ function rulesCopy(){return [
  detail("Special cards change a rule. Wild cards replace the usual naming challenge with a surprise task. Personal cards can be swapped with no penalty."),
  detail(state.preferences?.tutorials?.rules||"The roles rotate after each turn. Everyone else watches or helps if the card asks them to.")
 ]}
-function showRules(){if(state.mode==="classic")return classicHelp();dialog("How to play Beat the Bet",...rulesCopy(),control("Got it",()=>$("modal").close(),"gold"))}
+function showRules(){if(state.mode==="classic")return classicHelp();dialog("How to play Beat the Bet",...rulesCopy(),...helpOptions(),control("Got it",()=>$("modal").close(),"gold"))}
 function lobbyButton(){
  return control("Return to lobby",()=>{
   if(state.game&&state.game.phase!=="final")confirmAction("Return to lobby","End this game for everyone and clear its scores?",()=>send("lobby"));
@@ -340,7 +341,7 @@ function classicHelp(){
   detail("Hit the bid to earn the card’s points. Miss it to lose the displayed penalty. Keep answering for the bonus."),
   detail("Special cards change one rule. A Wild task replaces bidding if accepted. On personal cards the named subject judges, or the group agrees together."),
   detail("Control rotates after every round. Reach the goal or lead at the round limit. Tied leaders share first place."),
-  control("Got it",()=>$("modal").close(),"gold"));
+  ...helpOptions(),control("Got it",()=>$("modal").close(),"gold"));
 }
 function classicHeader(box,g){
  const goal=g.goal?"First to "+g.goal:"Endless";
@@ -559,7 +560,7 @@ function renderGame(local=false){
  clearInterval(clockId);
  if(!local&&g)g.received=performance.now();
  if(local&&g){const t=performance.now();if(!g.paused)g.remaining=Math.max(0,g.remaining-(t-g.received));g.received=t}
- const key=state.stage+(g?g.key+g.phase+g.paused:"");
+ const key=state.stage+(g?g.key+g.phase+g.paused+(state.guide?.step||"")+!!state.guide?.mine:"");
  if(key!==screenKey){
   if(state.stage==="setup"||state.stage==="choose")draft=null;
   if($("modal").open)$("modal").close();
@@ -568,7 +569,7 @@ function renderGame(local=false){
  if(managing&&$("modal").open){if(host)manage();else $("modal").close()}
  playTrack(!host||g?.paused||g?.phase==="final"?null:["live","study"].includes(g?.phase)?g.remaining<=10000?"rush":"round":"challenge");
  box.replaceChildren(navButtons());
- if(g)gameCard(box,g);
+ if(g)guidedGame(box,g);
  else if(!host)box.append(block("table",label("PARTY LOBBY"),heading(person(state.host)?.name+" is setting up the game"),detail("You’ll see your role here when play starts.")));
  else if(state.stage==="choose"){
   const beatMode=control(state.beat.enabled?"Beat the Bet →":"Beat the Bet · Unavailable",()=>send("setup"),"gold");beatMode.disabled=!state.beat.enabled;box.append(element("h1","Choose a game"),beatMode);
@@ -584,4 +585,97 @@ function renderGame(local=false){
   box.append(lobbyButton());
  }
  box.append(control("Leave room",$("leave").onclick,"link danger"));
+}
+
+// Guides use the game's own colours and text so there are no screenshot URLs to load.
+let welcomed=false, bookKey="", pageIndex=0;
+function roomGuide(){
+ const close=()=>$("modal").close();
+ dialog("One phone each",block("lessonArt",label("YOUR DEVICE"),heading(selfSeat().name),detail(selfSeat().watching?"You’re watching this game.":"Keep your phone with you.")),
+ detail("The host chooses the game. Your phone tells you when to act. When someone else has control, follow along here."),
+ detail("Say answers and Classic bids out loud. Only the person with the controls needs to tap."),
+ control(selfSeat().watching?"Watch the room":"Got it · Back to lobby",close,"gold"),control("Skip tutorial",close,"lessonSkip"));
+}
+$("roomHelp").onclick=roomGuide;
+function firstVisit(){
+ if(welcomed||!state.preferences?.tutorials?.welcome||$("modal").open)return;
+ welcomed=true;
+ try{
+  if(localStorage.getItem("bet.room.welcome.1"))return;
+  localStorage.setItem("bet.room.welcome.1","yes");
+ }catch{}
+ roomGuide();
+}
+function pages(){
+ const s=state.beat;
+ return state.mode==="classic"?[
+ ["Pick a difficulty","The controller picks a card. Look at the points you could win or lose before choosing.",["Easy","Medium",state.game?.levels?.Extreme?"Hard · Extreme":"Hard"]],
+ ["Bid out loud","Say how many different answers you can give. The controller taps the highest bidder’s name and enters their bid.",["Name fruits","“I can name 5!”","“I can do 7!”"]],
+ ["Beat the clock","The judge starts the timer and taps once per correct answer. No repeats. The bidder earns points for reaching the bid or loses the shown penalty for missing it.",["Target · 7","Apple, pear, plum…","3 / 7 · Count answer"]],
+ ["Watch for twists","Special cards change one rule. A Wild card offers a surprise task instead of bidding. Control rotates each round. Reach the goal or finish with the most points.",["Wild card","Take the challenge","Or pass"]]
+ ]:[
+ ["Choose before the reveal","The player decides how many answers to risk before seeing the topic. Everyone else watches the choice.",["Name 5 in 30s","Accept","Double Down"]],
+ ["Weigh the risk","Double Down raises the target, or halves the time on a Wild task. Only the player gains or loses points.",["Accept · win "+s.acceptWin+" or lose "+s.acceptLoss+" pts","Double Down · win "+s.doubleWin+" or lose "+s.doubleLoss+" pts"]],
+ ["Answer out loud","After the countdown the player gives different answers. The judge taps once for each correct answer and confirms the result.",["Name fruits","Apple, pear, plum…","3 / 5 · Count answer"]],
+ ["Roles rotate","A special changes one rule. A Wild card replaces naming with a task. Follow your role on screen. The highest score at the end wins.",["Tag Team","Take turns answering","Only the player scores"]]
+ ];
+}
+function illustrated(index,move,finish){
+ const all=pages(),[title,copy,items]=all[index];
+ const art=block("lessonArt",label("EXAMPLE"),...items.map((t,i)=>element("div",t,"sample sample"+i)));
+ const nav=block("row");
+ if(index)nav.append(control("Back",()=>move(index-1),"link"));
+ nav.append(control(index===all.length-1?"I’m ready":"Next →",index===all.length-1?finish:()=>move(index+1),"gold"));
+ return block("table lesson",label((state.mode==="classic"?"CLASSIC":"BEAT THE BET")+" · "+(index+1)+" / "+all.length),heading(title),art,detail(copy),nav,control("Skip tutorial",finish,"lessonSkip"));
+}
+function reviewPage(i=0){
+ dialog("How to play",illustrated(i,reviewPage,()=>$("modal").close()));
+}
+function helpOptions(){
+ const v=state.guide;
+ const items=[control("View illustrated guide",()=>reviewPage())];
+ if(["live","countdown","study"].includes(state.game?.phase))items.unshift(detail("The shared timer keeps running while you read."));
+ if(v?.available)items.push(control(v.enabled?"Skip guided playthrough":"Restart guided playthrough",()=>{
+  $("modal").close();turn("guidance",{value:!v.enabled});
+ }));
+ return items;
+}
+function coach(g,role){
+ const name=id=>g.names[id], wild=g.kind==="wild",owner=name(g.owner);
+ const instructions={
+  controller:["You’re in control","Choose a difficulty. Read the card aloud and invite bids."],
+  wild:["You decide","Take the task yourself or pass to pick a difficulty."],
+  caller:["Record the bid",(seat.id===g.subject?"You judge. Let the others bid. ":"Bid aloud with the group. ")+"Select the highest bidder, enter their number and lock it in."],
+  bidder:["Bid out loud","Say how many different answers you can name. "+owner+" enters the winning bid."],
+  subject:["You’re judging","Sit out the bidding. You decide which answers about you are true."],
+  player:["You’re playing",g.phase==="bet"?"Choose Accept or Double Down. The countdown starts as soon as you tap.":name(g.judge)+" starts the clock. "+(wild?"Do the task when it appears.":"Give different answers out loud.")],
+  judge:["You’re judging",(g.phase==="ready"?"Start the countdown when ready. ":name(g.player)+" chooses the bet. ")+(wild?"Check the task and confirm the result.":"Tap once for each valid answer. Ignore repeats and confirm the result.")],
+  helper:["You’re helping","Alternate answers with "+name(g.player)+". Only "+name(g.player)+" scores."],
+  observer:["Follow along",["pick","wild"].includes(g.phase)?owner+" chooses first. Watch for the next instruction.":name(g.player)+" plays and "+name(g.judge)+" judges. Watch the round on your phone."]
+ };
+ const [title,copy]=instructions[role];
+ const panel=block("table coach",label("GUIDED PLAY · "+selfSeat().name),heading(title),detail(copy));
+ if(g.modifier)panel.append(element("b",g.modifier,"twist "+g.kind),detail(g.rule));
+ return panel;
+}
+function guidedGame(box,g){
+ const v=state.guide;
+ if(!v?.step)return gameCard(box,g);
+ const done=playButton("Got it","learn","gold",{step:v.step});
+ if(v.step==="intro"&&v.mine){
+  if(bookKey!==g.key){bookKey=g.key;pageIndex=0}
+  box.append(illustrated(pageIndex,i=>{pageIndex=i;renderGame(true);window.scrollTo(0,0)},done.onclick));
+ }else if(v.step==="role"&&v.mine){
+  const stage=block("lessonStage "+g.phase);
+  stage.inert=true;
+  gameCard(stage,g);
+  box.append(coach(g,v.role),stage,done,playButton("Skip guided playthrough","guidance","lessonSkip",{value:false}));
+ }else {
+  box.append(block("table",label(selfSeat().watching?"WATCHING":"YOU’RE READY"),heading("Waiting for "+v.waiting.map(id=>g.names[id]).join(", ")),detail("The clock stays off while they read.")));
+ }
+ if(gameHost()){
+  const title=v.step==="intro"?"Skip introduction for everyone":"Continue for everyone";
+  const turnKey=g.key;
+  box.append(control(title,()=>confirmAction(title,"Close this step on every phone? Future tips stay on.",()=>send("learn",{turn:turnKey,step:v.step,everyone:true})),"link"));
+ }
 }
