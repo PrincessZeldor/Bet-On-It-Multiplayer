@@ -40,6 +40,11 @@ function download(name,data,type="application/json"){
 }
 function exportConfig(){try{validateStudio(draft,spec,record.config);download(edition==="offline"?"studio-config.json":"multiplayer-default.json",draft);status("Configuration exported. No live game has been changed.")}catch(e){status(e.message,true)}}
 function includeClassic(data,base){
+ if(data?.edition==="multiplayer"&&data.settings?.tutorials&&typeof data.settings.tutorials==="object"&&!Array.isArray(data.settings.tutorials)){
+  for(const [key,value] of Object.entries(base.settings.tutorials||{})){
+   if(typeof value==="boolean"&&!Object.hasOwn(data.settings.tutorials,key))data.settings.tutorials[key]=value;
+  }
+ }
  if(data?.edition==="multiplayer"&&data.settings&&base.settings.classic&&!Object.hasOwn(data.settings,"classic"))data.settings.classic=clone(base.settings.classic);
  return data;
 }
