@@ -22,7 +22,7 @@ function control(txt,fn,cls){
  const b=element("button",txt,cls);b.type="button";b.onclick=fn;return b;
 }
 function view(id){
- for(const name of ["home","setup","lobby"])$(name).hidden=name!==id;
+ for(const name of ["home","setup","lobby","game"])$(name).hidden=name!==id;
  window.scrollTo(0,0);
 }
 function message(txt){$("message").textContent=txt;$("message").hidden=!txt}
@@ -68,11 +68,12 @@ $("profile").onsubmit=evt=>{
  connect({op:mode,code,name:$("name").value,avatar,colour,watching});
 };
 function reset(reason){
+ stopGame();
  clearTimeout(retry);clearTimeout(deadline);
  const ws=socket;socket=null;ws?.close();storage.clear();seat=state=null;attempt=0;
  $("modal").close();$("submit").disabled=false;$("roster").replaceChildren();
  $("digits").textContent="";$("panel").replaceChildren();
- managing=false;badge("LOBBY PREVIEW");view("home");message(reason);
+ managing=false;badge("MULTIPLAYER");view("home");message(reason);
 }
 function send(op,fields={}){
  if(socket?.readyState!==WebSocket.OPEN||!seat){message("Waiting for a connection…");return}
@@ -90,6 +91,7 @@ function connect(handshake){
  ws.onmessage=evt=>{
   if(socket!==ws)return;
   const data=JSON.parse(evt.data);
+  if(data.type==="pong"){latency=Math.min(500,(performance.now()-probe)/2);return}
   if(data.type==="warning"){$("modal").close();return message(data.message);}
   if(data.type==="error"){
    if(handshake.op==="resume")return reset(data.message);
@@ -99,6 +101,7 @@ function connect(handshake){
    const first=!seat;
    seat=data;storage.save();clearTimeout(deadline);attempt=0;
    if(first)view("lobby");
+   probe=performance.now();send("ping");
    return;
   }
   if(data.type==="room"){
@@ -111,7 +114,7 @@ function connect(handshake){
  };
  ws.onclose=evt=>{
   if(socket!==ws)return;
-  socket=null;clearTimeout(deadline);$("submit").disabled=false;
+  socket=null;stopGame();clearTimeout(deadline);$("submit").disabled=false;
   const ended={4000:"You left the room.",4002:"Room closed or expired.",4003:"The host removed you.",4004:"This seat is open in another tab."};
   if(ended[evt.code])return reset(ended[evt.code]);
   const auth=storage.read()||seat;
@@ -126,6 +129,8 @@ const person=id=>state?.seats.find(p=>p.id===id);
 const selfSeat=()=>person(seat?.id);
 function render(){
  const me=selfSeat();if(!me)return;
+ if(state.stage!=="lobby"){renderGame();return}
+ if(!$("game").hidden){stopGame();view("lobby")}
  const host=state.host===me.id, players=state.seats.filter(p=>!p.watching);
  $("digits").textContent=state.code.slice(0,3)+" "+state.code.slice(3);
  $("codeTitle").textContent=state.locked?"LOCKED ROOM":"ROOM CODE";
@@ -148,7 +153,8 @@ function render(){
   list.append(element("small","WATCHING · "+(state.seats.length-players.length)));
   state.seats.filter(p=>p.watching).forEach(row);
  }
- $("status").textContent=!person(state.host)?.online?"Waiting for the host to reconnect…":state.allReady?"Everyone’s ready! Lobby test complete.":players.length<2?"Invite another player to test the room.":players.filter(p=>p.ready&&p.online).length+" of "+players.length+" ready";
+ $("status").textContent=!person(state.host)?.online?"Waiting for the host to reconnect…":state.allReady?"Everyone’s ready!":players.length<2?"Invite another player to test the room.":players.filter(p=>p.ready&&p.online).length+" of "+players.length+" ready";
+ $("choose").hidden=!host||!state.allReady;
  if(managing&&$("modal").open){if(host)manage();else $("modal").close()}
 }
 function dialog(title,...nodes){
@@ -167,7 +173,7 @@ function manage(){
  const rows=state.seats.map(p=>{
   const box=element("div","","admin");
   box.append(element("strong",p.name+(p.id===seat.id?" · You":"")));
-  box.append(control(p.watching?"Make player":"Move to watch",()=>send("role",{id:p.id})));
+  if(state.stage==="lobby")box.append(control(p.watching?"Make player":"Move to watch",()=>send("role",{id:p.id})));
   if(p.id!==seat.id){
    if(p.online)box.append(control("Make host",()=>confirmAction("Transfer host","Give "+p.name+" room controls?",()=>send("transfer",{id:p.id}))));
    box.append(control("Remove",()=>confirmAction("Remove player","Remove "+p.name+"? Lock the room first to prevent rejoining.",()=>send("remove",{id:p.id})),"danger"));
@@ -199,3 +205,235 @@ const saved=storage.read(),invite=location.hash.match(/^#join=(\d{6})$/);
 if(invite)history.replaceState(null,"",location.pathname);
 if(saved&&(!invite||saved.code===invite[1]))connect({op:"resume",code:saved.code,token:saved.token});
 else if(invite)setup("join",invite[1]);
+
+// Beat the Bet. Only server snapshots change gameplay.
+let draft=null,screenKey="",latency=0,probe=0,clockId,lastAlert="",lastWin="",sound=true,track=null;
+const music=typeof Audio==="undefined"?null:new Audio();
+if(music){music.loop=true;music.volume=.23}
+function playTrack(key){
+ if(!music)return;
+ if(!sound||!state||state.host!==seat?.id||document.hidden||state.game?.paused||!key){
+  music.pause();return;
+ }
+ if(track!==key){music.src="assets/"+key+".mp3";track=key}
+ if(music.paused)music.play().catch(()=>{});
+}
+function stopGame(){
+ clearInterval(clockId);playTrack(null);screenKey="";draft=null;
+ $("game").replaceChildren();
+}
+document.addEventListener?.("visibilitychange",()=>{if(document.hidden)playTrack(null);else if(state?.game&&socket?.readyState===WebSocket.OPEN){send("sync");renderGame(true)}});
+function notifyTurn(){
+ if(sound&&typeof navigator!=="undefined")navigator.vibrate?.([90,50,90]);
+}
+$("choose").onclick=()=>{playTrack("challenge");send("choose")};
+function turn(op,fields={}){send(op,{turn:state.game.key,...fields})}
+function playButton(text,op,css="",fields={}){
+ const key=state.game?.key;
+ return control(text,()=>send(op,{turn:key,...fields}),css);
+}
+function block(cls,...nodes){const e=element("div","",cls);e.append(...nodes);return e}
+const heading=t=>element("h2",t),detail=t=>element("p",t),label=t=>element("small",t,"kicker");
+const gameHost=()=>state.host===seat.id;
+function navButtons(){
+ const btns=[control("Invite",$("invite").onclick,"link")];
+ if(state.game)btns.push(control("How to play",showRules,"link"));
+ if(gameHost())btns.push(control("Manage",manage,"link"));
+ btns.push(control(sound?"Sound on":"Sound off",()=>{sound=!sound;if(sound&&gameHost())playTrack("challenge");renderGame(true)},"link"));
+ return block("row matchNav",...btns)
+}
+function rulesCopy(){return [
+ detail("The player chooses their bet before seeing the category. Say the answers out loud before time runs out."),
+ detail("The judge reads the card, counts correct answers without repeats, and decides whether the player succeeded."),
+ detail("Accept: earn 2 points on success or lose 1. Double Down: a bigger target (or less time for a Wild task), earn 4 or lose 2."),
+ detail("Special cards change a rule. Wild cards replace the usual naming challenge with a surprise task. Personal cards can be swapped with no penalty."),
+ detail("The roles rotate after each turn. Everyone else watches or helps if the card asks them to.")
+]}
+function showRules(){dialog("How to play Beat the Bet",...rulesCopy(),control("Got it",()=>$("modal").close(),"gold"))}
+function lobbyButton(){
+ return control("Return to lobby",()=>{
+  if(state.game&&state.game.phase!=="final")confirmAction("Return to lobby","End this game for everyone and clear its scores?",()=>send("lobby"));
+  else send("lobby");
+ },"link")
+}
+function configure(box){
+ const regular=state.packs.map((p,i)=>p.adult?-1:i).filter(i=>i>=0);
+ const n=state.seats.filter(p=>!p.watching).length;
+ const d=draft??={mode:"standard",rounds:n>=5?3:5,seconds:30,wild:10,specials:15,personal:true,extreme:true,adult:false,packs:regular.slice()};
+ const refresh=()=>renderGame(true);
+ const option=(name,on,fn)=>{
+  const b=control(name,()=>{fn();refresh()},on?"opt selected":"opt");
+  b.setAttribute("aria-pressed",String(on));return b;
+ };
+ const choices=(title,key,pairs)=>block("field",heading(title),block("choices",...pairs.map(([value,name])=>option(name,d[key]===value,()=>{d[key]=value}))));
+ box.append(label("BEAT THE BET · "+n+" PLAYERS"),element("h1","Set up the game"),control("How to play",showRules,"link"),
+  choices("How would you like to play?","mode",[["standard","Standard"],["wild","With Wild cards"],["custom","Customise"]]),
+  detail(d.mode==="custom"?"Choose your packs, time and twists.":"All 15 regular packs, including Extreme. 30 seconds per turn. No 18+ cards. "+(d.mode==="wild"?"Wild tasks can replace a normal bet.":"Special cards can change one rule.")),
+  choices("Turns each","rounds",[[1,"1"],[3,"3"],[5,"5"],[8,"8"],[0,"Endless"]]));
+ if(d.mode==="custom"){
+  const packList=block("packs");
+  state.packs.forEach((p,i)=>{
+   if(p.adult&&!d.adult)return;
+   const on=d.packs.includes(i);
+   packList.append(option(p.icon+" "+p.theme+(p.adult?" · 18+":""),on,()=>{d.packs=on?d.packs.filter(x=>x!==i):[...d.packs,i]}))
+  });
+  box.append(choices("Seconds per turn","seconds",[[30,"30"],[45,"45"],[60,"60"]]),
+   heading("Categories · "+d.packs.length),
+   option("18+ categories · "+(d.adult?"Shown":"Hidden"),d.adult,()=>{
+    d.adult=!d.adult;if(!d.adult)d.packs=d.packs.filter(i=>!state.packs[i].adult);
+   }),
+   block("row",control("Add all",()=>{d.packs=d.adult?state.packs.map((_,i)=>i):regular.slice();refresh()},"link"),
+   control("Clear",()=>{d.packs=[];refresh()},"link")),packList,
+   ...[["extreme","Extreme difficulty"],["personal","Personalised prompts"]].map(([key,name])=>option(name+" · "+(d[key]?"On":"Off"),d[key],()=>{d[key]=!d[key]})),
+   choices("Special cards · change a rule","specials",[[0,"Off"],[15,"15%"],[30,"30%"]]),
+   choices("Wild cards · replace the bet","wild",[[0,"Off"],[10,"10%"],[20,"20%"]]));
+ }
+ const adult=d.mode==="custom"&&d.packs.some(i=>state.packs[i].adult);
+ const start=control(adult?"Start with 18+ cards":"Start Beat the Bet",()=>{
+  const submit=()=>{playTrack("challenge");send("start",{config:d})};
+  if(adult)confirmAction("Start with 18+ cards","Confirm everyone in the room is 18 or over.",submit);else submit();
+ },"gold");
+ start.disabled=!state.allReady||d.mode==="custom"&&!d.packs.length;
+ box.append(start,control("Change game",()=>send("choose"),"link"));
+}
+function leaderboard(g){
+ const board=block("rankings");
+ let previous=null,rank=0;
+ Object.keys(g.scores).sort((a,b)=>g.scores[b]-g.scores[a]).forEach((id,i)=>{
+  const points=g.scores[id];if(points!==previous)rank=i+1;previous=points;
+  const row=block("seat",label("#"+rank),element("strong",g.names[id]),element("b",points+" pts"));
+  row.style.setProperty("--tone",tones[person(id)?.colour??0]);board.append(row);
+ });
+ return board;
+}
+function winner(g){
+ const best=Math.max(...Object.values(g.scores));
+ return Object.keys(g.scores).filter(id=>g.scores[id]===best).map(id=>g.names[id]).join(" & ");
+}
+function betButton(g,double){
+ const title=double?"Double Down":"Accept",target=double?g.raised:g.base;
+ const count=g.kind==="wild"?(double?g.seconds/2:g.seconds)+"s":"Name "+target;
+ const b=playButton(title+" · "+count,"bet",double?"risk":"gold",{double});
+ b.append(element("small",double?"Win 4 points · Lose 2 points":"Win 2 points · Lose 1 point"));
+ return b;
+}
+function gameCard(box,g){
+ const playing=g.player===seat.id,judging=g.judge===seat.id,host=gameHost();
+ const player=g.names[g.player],judge=g.names[g.judge];
+ const phase=g.phase,live=["live","study","judge"].includes(phase);
+ const helping=g.helper===seat.id;
+ const role=playing?"YOU’RE PLAYING":judging?"YOU’RE JUDGING":helping?"YOU’RE HELPING":"WATCHING";
+ const labelLine=block("row",label("ROUND "+g.round+" / "+(g.rounds||"∞")+(g.adult?" · 18+":"")),
+ control("🏆 Scores",()=>dialog("Scores",leaderboard(g)),"link"));
+ box.append(labelLine);
+ if(phase==="final"){
+  box.append(label("FINAL STANDINGS"),element("h1",winner(g),"winner"),leaderboard(g));
+  if(host)box.append(playButton("Play again","replay","gold"));
+  else box.append(detail("Waiting for the host to choose the next game."));
+  return;
+ }
+ const roleId=judging?g.judge:helping?g.helper:g.player;
+ const tag=block("role "+(playing?"active":judging?"judge":"watch"),image(person(roleId).avatar),
+ block("",label(role),heading(judging?judge+" is judging":helping?g.names[g.helper]+" is helping":player+"’s turn"),detail(judging?"Playing · "+player:helping?"Playing · "+player+" · Judge · "+judge:"Judge · "+judge)));
+ tag.style.setProperty("--who",tones[person(roleId).colour]);box.append(tag);
+ if(g.paused){
+  const missing=g.missing.map(id=>g.names[id]).join(" and ");
+  box.append(block("table",label("GAME PAUSED"),heading(missing?"Waiting for "+missing:"Paused by the host"),
+   detail(missing?"Their seat is held for two minutes. The clock is frozen.":"The host can resume when everyone is ready.")));
+  if(host&&missing)box.append(control("Skip this turn",()=>confirmAction("Skip this turn",g.phase==="result"?"Keep the recorded result and move on.":"Move on without awarding points.",()=>turn("skip"))));
+  return;
+ }
+ const alertKey=g.key+":"+phase;
+ if(lastAlert!==alertKey&&(playing&&phase==="bet"||judging&&["live","judge"].includes(phase))){
+  lastAlert=alertKey;notifyTurn();
+ }
+ const card=block("table");
+ if(g.modifier)card.append(element("b",g.modifier,"twist "+g.kind),detail(g.rule));
+ if(phase==="bet"){
+  card.append(label(g.kind==="wild"?"WILD CHALLENGE":playing?"CAN YOU NAME":"CAN "+player.toUpperCase()+" NAME"),
+    element("strong",g.kind==="wild"?g.seconds+"s":String(g.base),"bigNumber"),
+    heading(g.kind==="wild"?"Double Down halves the time":"in "+g.seconds+" seconds?"));
+  box.append(card);
+  if(playing)box.append(betButton(g,false),betButton(g,true));
+  else box.append(heading(player+" is choosing a bet"),detail(judging?"You decide whether "+player+" succeeds. Wait for the reveal.":helping?"You and "+player+" take turns giving answers.":"Watch the countdown for the reveal."));
+ }else if(phase==="countdown"){
+  card.append(label(g.double?"DOUBLE DOWN!":"BET LOCKED IN!"),heading(g.kind==="wild"?g.seconds+" seconds":"Name "+g.target+" in "+g.seconds+"s"));
+  box.append(card);
+ }else if(live){
+  card.append(label(g.theme+" · "+g.level),
+   element("b",(g.double?"DOUBLE DOWN · ":"")+(g.kind==="wild"?"WILD CARD":"NAME "+g.target),"target"),
+   element("h1",g.prompt),detail(g.hint));
+  box.append(card);
+ }else if(phase==="result"){
+  const key=g.key+"result";
+  if(lastWin!==key){
+   lastWin=key;
+   if(host&&sound&&typeof Audio!=="undefined")new Audio("assets/"+(g.delta>0?"success":"fail")+".mp3").play().catch(()=>{});
+  }
+  box.append(block("table",label(g.delta>0?"BET BEATEN!":"BET LOST"),element("strong",(g.delta>0?"+":"")+g.delta,g.delta>0?"win":"miss"),
+   heading(player+" · "+g.scores[g.player]+" points"),detail(g.upNext?"Up next · "+g.names[g.upNext]:"Last turn complete")));
+  if(judging)box.append(playButton(g.upNext?"Next turn":"See final scores","next","gold"));
+  else box.append(detail(judge+" moves the game on."));
+ }
+ if(["countdown","live","study"].includes(phase)){
+  const time=element("strong","","clock"),bar=element("progress");
+  bar.max=phase==="countdown"?3:g.seconds;
+  card.append(time,bar);
+  const end=performance.now()+g.remaining-latency;
+  function tick(){
+   const sec=Math.max(0,(end-performance.now())/1000);
+   time.textContent=phase==="countdown"?String(Math.ceil(sec)||"Go!"):phase==="study"?"Study · "+Math.max(0,Math.ceil(sec-g.seconds+6))+"s":Math.ceil(sec)+"s";
+   bar.value=sec;
+   if(phase==="study"&&sec<=g.seconds-6&&playing)card.querySelector("h1").textContent="Say the list in order";
+   if(live&&sec<=10)playTrack("rush");
+  }
+  tick();clockId=setInterval(tick,100);
+ }
+ if(phase==="judge")box.append(label(g.memory?"CHECK THE LIST":"TIME’S UP"));
+ if(live&&g.kind!=="wild"){
+  const count=g.count+" / "+g.target;
+  if(judging){
+   box.append(detail("Count each correct answer. No repeats."));
+   const add=playButton(count+" · Count answer","count","counter",{change:1});
+   add.disabled=phase==="judge"||g.count>=g.target;
+   const undo=playButton("Undo","count","undo",{change:-1});undo.disabled=!g.count;
+   box.append(block("row",add,undo));
+  }else box.append(heading(count+" correct"));
+ }
+ if(live&&judging){
+  if(g.memory&&phase==="live")box.append(playButton("Check list","check","gold"));
+  if(!g.memory||phase==="judge")box.append(heading("Did "+player+(g.kind==="wild"?" complete the task?":" name "+g.target+"?")),
+   block("row",playButton("No","mark","no",{success:false}),playButton("Yes","mark","yes",{success:true})));
+ }else if(phase==="judge")box.append(detail(judge+" is checking the result."));
+ if(g.kind==="personal"&&(playing||judging)&&["live","bet"].includes(phase))
+  box.append(playButton("Swap card · No penalty","swap","link"));
+}
+function renderGame(local=false){
+ const box=$("game"),g=state.game,host=gameHost();
+ clearInterval(clockId);
+ if(!local&&g)g.received=performance.now();
+ if(local&&g){const t=performance.now();if(!g.paused)g.remaining=Math.max(0,g.remaining-(t-g.received));g.received=t}
+ const key=state.stage+(g?g.key+g.phase+g.paused:"");
+ if(key!==screenKey){
+  if(state.stage==="setup")draft=null;
+  if($("modal").open)$("modal").close();
+  view("game");screenKey=key;
+ }
+ if(managing&&$("modal").open){if(host)manage();else $("modal").close()}
+ playTrack(!host||g?.paused||g?.phase==="final"?null:["live","study"].includes(g?.phase)?g.remaining<=10000?"rush":"round":"challenge");
+ box.replaceChildren(navButtons());
+ if(g)gameCard(box,g);
+ else if(!host)box.append(block("table",label("PARTY LOBBY"),heading(person(state.host)?.name+" is setting up the game"),detail("You’ll see your role here when play starts.")));
+ else if(state.stage==="choose"){
+  box.append(element("h1","Choose a game"),control("Beat the Bet →",()=>send("setup"),"gold"));
+  for(const n of ["Classic","Improv","Quickfire","Just for Kids"]){
+   const b=control(n+" · Coming soon");b.disabled=true;box.append(b)
+  }
+ }else configure(box);
+ if(host){
+  if(g&&g.phase!=="final")box.append(block("row",playButton(g.manual?"Resume":"Pause","pause","link",{value:!g.manual}),
+   control("End game",()=>confirmAction("End game","Show scores for completed turns?",()=>turn("end")),"link danger")));
+  box.append(lobbyButton());
+ }
+ box.append(control("Leave room",$("leave").onclick,"link danger"));
+}
