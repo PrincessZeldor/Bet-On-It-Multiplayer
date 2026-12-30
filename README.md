@@ -1,44 +1,59 @@
-# Bet On It! Multiplayer · 1.0.0 lobby preview
+# Bet On It! Multiplayer · v1.1.0
+## Milestone 2 — Beat the Bet
 
-Milestone 1 ends when two or more players in the room are ready. No game is started. The existing Bet-On-It repository and its offline release are entirely separate.
+This is the standalone connected edition of Bet On It. It includes the working room lobby and the first playable multiplayer mode. It is independent of the original single-phone game. Do not replace the original game's files.
 
-## Put the preview online
+### Update your existing deployment
 
-1. Create an empty GitHub repository called **Bet-On-It-Multiplayer**. A private repository is fine. Keep your original game in its existing repository.
-2. Extract the ZIP. Upload the contents together and commit. Check that `render.yaml`, `requirements.txt`, `web` and `server` appear at the top level. Keep the folder names. Do not upload the ZIP as a single file.
-3. In the [Render dashboard](https://dashboard.render.com/), choose **New → Blueprint** and connect only this new repository. Choose the branch with the files you uploaded. The included configuration uses a single Free Python web service. Check the proposed resources before confirming. If Free is unavailable, stop and review pricing before accepting any paid plan.
-4. When the deployment finishes, open the service’s HTTPS URL. Share that address with the playtest group. The host can invite people directly from their room.
-5. Verify that the URL followed by `/health` returns an OK response if you need to check the server. A sleeping free instance may take around a minute to start.
+1. Extract this ZIP. In the **existing Bet-On-It-Multiplayer GitHub repository**, upload the extracted files, including all folders and their contents. Replace the previous versions of files with matching names. The top level should contain `render.yaml`, `requirements.txt`, `web/`, `server/` and `tests/`. Do not upload the ZIP itself.
+2. Commit to the branch connected to your existing Render service. Allow the service to redeploy (or use Manual Deploy → Deploy latest commit if automatic deploys are off). No new service or database is required.
+3. Open the same multiplayer address once deployment succeeds. If old content appears, refresh the page. `/health` should report version `1.1.0-beat`. The footer should show v1.1.0.
+4. Invite friends using the room code, share link or QR code. Test on at least two separate devices. A new deployment resets existing rooms.
 
-Only the organiser needs hosting and repository accounts. Players need a modern browser with an internet connection. No special software, account or local computer is required during a hosted session.
+Only the organiser needs repository and hosting accounts. Players use any modern browser with an internet connection. They do not need accounts, apps, or installs.
 
-## Test the lobby with friends
+### How to play
 
-- On phone A choose Create a room. Pick a nickname, avatar and colour. The lobby shows a six-digit code.
-- On phone B scan the QR code under Invite. Confirm the code is filled in. Join as a player. A shared link or manual code entry should give the same result.
-- Try the same nickname on two devices. The second person should be asked to choose another. If a colour is taken, a free one is assigned.
-- Have both players tap I'm ready. Both screens should show the lobby test completion message. Change your mind by tapping again.
-- On a third phone choose Just watch. Spectators do not affect readiness. They cannot remove people or change the room.
-- Open Manage as host. Try locking, unlocking, changing a person to a spectator, transferring host and removing a person. Lock before removal if you want to prevent a new join. A removal is not a permanent ban.
-- Refresh one phone. The seat and ready status should return in the same browser tab. A locked room allows valid returning seats.
-- Disconnect the host for at least 30 seconds after others see Reconnecting. The server prefers the earliest connected player, then a spectator if necessary. The original host can return as an ordinary participant. A deliberate Leave hands control over immediately.
-- Close the room. Everyone should return to the start. The old code should stop working.
+- Create a room. Players choose names, avatars and colours and mark themselves ready.
+- The host chooses Beat the Bet, then Standard, With Wild cards or Customise. Standard includes the 15 regular categories and Extreme difficulty, 30-second turns, and occasional special rule changes. The wild preset also includes surprise challenges. Custom lets the host select categories, time limits, special and wild frequency, personalised cards and Extreme difficulty. Optional 18+ packs require the host to confirm the group is 18 or over.
+- The host picks how many turns each player gets, or Endless for an open-ended party.
+- Only the active player sees the Accept and Double Down buttons. They choose before the actual topic or task is revealed. Accept earns two points on success or loses one on failure. Double Down earns four or loses two, but increases the naming target or reduces the time for a wild challenge.
+- The server starts a three-second reveal countdown. The judge uses their own phone to count valid answers (optional), undo an accidental count, and decide Yes or No. Repeats do not count. Players say answers out loud in the room. The game does not record microphone audio or decide whether spoken answers are correct.
+- The judge moves the game to the next turn after the result. The player and judge rotate automatically through the player list. Everyone else watches. Tag Team designates a third player to help and only appears in rooms with three or more players.
+- Memory challenges show the list only to the active player during a six-second study window. When the judge checks the result, only their device is sent the list. Other people should avoid looking at the private screen.
+- The host can pause, resume or finish early. Final standings retain the results of completed turns, including ties. Play again resets scores with the same settings, or the host can return to the lobby to change settings, seats or game mode.
+- Host-only music and outcome sounds use the game's existing sound assets. Some mobile browsers require a tap before they allow audio. Sound controls are available on the game screen. Role notifications may vibrate on supported devices.
 
-## Privacy and limits
+### A short playtest
 
-Use nicknames. Treat the code and invitation link as private. Anyone with them can enter an unlocked room. The roster is visible to participants. A temporary rejoin token lives in the browser tab’s session storage. A different device, a closed tab or restricted storage may require a fresh join. The service holds room state in memory and creates no account or profile database. The hosting provider can have its own infrastructure logs.
+| Test | Expected behaviour |
+| --- | --- |
+| Create a room on phone A and join on B | Both show the same roster. |
+| Mark both ready, select Beat the Bet, start Standard | A is the first player and B is the first judge. |
+| Choose Double Down on A | B has no bet choice. Both show the three-second countdown and the same revealed card. |
+| Count an answer or undo on B | Both update to the same count. |
+| Mark a win on B and move on | A earns four points. B becomes player and A becomes judge. |
+| Join on a third phone after the game starts | The third phone watches only. It cannot change bets or results. |
+| Pause as host and wait, then resume | The time remaining freezes, then continues. |
+| Disconnect the current player or judge and refresh/rejoin | The clock pauses once the connection loss is detected, then continues from saved time. |
+| Finish early, play again, return to lobby | Scores appear, replay resets them, and the same room code remains valid. |
 
-Each room supports 12 players plus eight spectators. Disconnected seats are held for two minutes after the server detects a lost connection. Empty rooms disappear when their last seat expires. Rooms have a six-hour maximum lifetime. A restart, deployment or service shutdown clears all rooms. Avoid deploying during a test. This build is for small invited groups. Keep one instance and one process. Scaling out would require shared room state or routing by room.
+Other modes are shown as Coming soon. They are not playable in this release. The full single-phone edition remains available through its own site.
 
-## Project layout
+### Reconnects and room limits
 
-- `web/` contains the mobile site and its own copies of the existing artwork.
-- `server/main.py` owns room membership, permissions, readiness and reconnects. The QR code is generated here.
-- `render.yaml` hosts both folders on the same origin. GitHub Pages alone cannot run the server.
-- `tests/` contains integration checks. The client test uses the actual client script with simulated browser elements.
+A disconnected seat remains reserved for two minutes after the server detects the disconnect. If the current player, judge, or active Tag Team helper drops out, the game freezes. The host can skip that turn if necessary. A completed result is retained if the judge disconnects before pressing Next. A permanently removed or expired player ends the current match with the scores earned so far, rather than silently changing the rotation or awarding unfair points. The host can return to the lobby and start again. A reconnecting host has 30 seconds before control transfers to the earliest connected player, or a spectator if no player is connected. A deliberate Leave releases the seat immediately.
 
-## Optional developer checks
+Each room supports 12 players and eight spectators. Joining after setup begins makes someone a spectator until the host changes their role back in the lobby. Locked rooms allow valid returning seats. The host's management panel supports manual transfer, locking and removal. Treat the invitation link and code as private.
 
-Using Python 3.12, install the dependencies with `python -m pip install -r requirements.txt`. Start locally with `python server/main.py` and open http://127.0.0.1:8080 in two separate browser windows. A local loopback link cannot be scanned from another device. For the server tests use `python -m unittest discover -s tests -v`. With Node 24 available, `sh run-tests.sh` runs the server and client tests.
+Room state lives in server memory, not a permanent database. Rooms expire after six hours and disappear when their final seat expires. Rejoining in the same browser tab uses temporary session storage; closing the tab, switching device, restarting the service or clearing storage may require joining again. A service restart or deployment clears all rooms. The hosting provider may retain infrastructure logs. This implementation is intended for small invited private groups and one server process. Multi-instance operation needs a shared room store or room-based routing.
 
-Hosting references are [Render Blueprints](https://render.com/docs/infrastructure-as-code), [WebSocket support](https://render.com/docs/websocket), [free instance limits](https://render.com/docs/free) and [Railway plans](https://docs.railway.com/pricing/plans).
+### Project structure and checks
+
+- `web/` contains the mobile UI, artwork and audio. It only receives current public game snapshots and cannot choose the next card or award scores itself.
+- `server/main.py` owns rooms, readiness, WebSocket membership and permissions.
+- `server/beat.py` owns gameplay, card draws, timing, roles, score changes and private memory-list visibility.
+- `server/cards.json` contains 1,299 topic cards, 300 personal templates, and 46 wild tasks from the existing game.
+- `tests/` exercises the server, actual WebSocket connections and the client script using simulated browser elements.
+
+Using Python 3.12, run `python -m pip install -r requirements.txt` from the project root, then `python server/main.py`. Open http://127.0.0.1:8080 in separate tabs or windows. A loopback address cannot be joined from another phone. Run `python -m unittest discover -s tests -v` to run the Python suite. With Node 24 installed, `sh run-tests.sh` also runs an end-to-end client-script check against the local WebSocket server. This is not a substitute for testing the actual hosted service in Android and iOS browsers.
