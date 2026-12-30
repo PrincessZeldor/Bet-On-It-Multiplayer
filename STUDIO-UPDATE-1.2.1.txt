@@ -1,0 +1,69 @@
+BET ON IT! — DEVELOPER STUDIO 1.2.1
+==================================
+
+This is a small patch for your EXISTING multiplayer GitHub repository
+(the one that Render deploys). It is not a replacement for the full repo.
+
+BEFORE UPLOADING
+If you have already edited settings, sign in to Studio and Export JSON
+for each edition you want to keep. Render's temporary filesystem may lose
+published revisions on deployment if no persistent disk is configured.
+Keep those backups private. No need to change the Render password.
+
+INSTALL
+1. Extract the ZIP.
+2. In your existing multiplayer repository, replace only:
+   server/studio-ui/index.html
+   server/studio-ui/studio.css
+   server/studio-ui/studio.js
+   tests/studio-client.cjs
+   Leave all other files, folders, decks and configuration unchanged.
+   The tests file updates the automated regression suite, not the live game.
+3. Commit. Wait for your existing Render service to show Live.
+4. Open https://bet-on-it-multiplayer.onrender.com/studio and sign in.
+   Look for Studio v1.2.1 in the edition/section panel.
+5. If necessary, import your saved JSON backups through Overview.
+
+No single-phone repository code update is required if v6.3.0 Studio is
+already installed there. When you want to apply single-phone changes,
+export studio-config.json and replace that file in the ORIGINAL Bet-On-It
+repository as before. Leave studio-link.json at its original empty URL
+if you prefer manual updates.
+
+WHAT'S NEW
+Naming targets: choose the edition, then Naming targets (or the shortcut
+from Beat the Bet or the card library). Easy, Medium, Hard and Extreme
+each have minimum and maximum fields for 30, 45 and 60 seconds.
+Fill both values for any time/difficulty to change all naming topics in
+that difficulty. Leave both blank to preserve that time's existing values.
+Copy a 30-second range to the other two clocks with one tap.
+Review the number of changed cards and confirm. Includes disabled cards.
+The maximum must be greater than the minimum. Beat the Bet uses min
+through max-1 for Accept, with max as the Double Down ceiling before
+adjustments by modifiers. Personal and other special tasks retain their
+existing target rules. Classic players still bid aloud; Quickfire stays
+a manual card deck.
+
+Card library: filter, select individual cards, the current page, or all
+matching cards. Selection carries across pages and filters. Clear it
+before selecting unrelated groups if desired. Edit selected, choose the
+fields you want to change, and review the change count. Editable bulk
+fields depend on the collection: difficulty, enabled status, category,
+available modes (single-phone naming cards) and selected target ranges.
+18+ topics must be reviewed individually before moving to a family pack.
+Category metadata, unique card text and special role fields remain
+individual edits. The last bulk edit can be undone until another edit
+or an edition change. Validate draft before exporting or publishing;
+the existing deck coverage and family-content checks remain enforced.
+
+Mobile: section chooser instead of horizontal navigation; compact
+stacked card list, large checkboxes, responsive filters,
+labelled numeric fields and bottom-sheet-style editors on narrow screens.
+
+TESTING
+The original 17 server tests, multiplayer client tests and extended
+Studio JavaScript regression tests passed, including bulk targets,
+untouched cards, selection across pages, invalid ranges, undo, both
+editions' validation and JSON export. A real mobile/desktop browser
+could not be launched in this environment, so verify the responsive
+layout on your own phone after deployment.
