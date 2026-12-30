@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0d1025">
+<meta name="referrer" content="no-referrer">
+<title>Bet On It! · Multiplayer</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<main>
+<header><img src="assets/logo.png" alt="Bet On It!"><span id="badge">LOBBY PREVIEW</span></header>
+<div id="message" role="status" hidden></div>
+<section id="home">
+<div class="hero" aria-hidden="true"><i>✦</i><div id="cards"></div><i>✦</i></div>
+<h1>Get the crew<br><em>together.</em></h1>
+<p>One room. Up to 12 players.<br>Everyone on their own phone.</p>
+<div class="stack">
+<button id="create" class="gold">Create a room <span>＋</span></button>
+<button id="join">Join a room <span>→</span></button>
+</div>
+</section>
+<section id="setup" hidden>
+<button class="link" id="back">← Back</button>
+<h1 id="title">Join a room</h1>
+<form id="profile">
+<label id="codeLabel">Room code<input id="code" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000" required></label>
+<label>Nickname<input id="name" placeholder="What should we call you?" maxlength="18" autocomplete="off" required></label>
+<fieldset><legend>Pick your avatar</legend><div id="avatars" class="options"></div></fieldset>
+<fieldset><legend>Choose a colour</legend><div id="colours" class="options"></div></fieldset>
+<div id="roles" class="row"><button type="button" id="play">Play</button><button type="button" id="watch">Just watch</button></div>
+<button class="gold" id="submit">Join room</button>
+</form>
+</section>
+<section id="lobby" hidden>
+<div class="invite">
+<div><small id="codeTitle">ROOM CODE</small><button class="link" id="digits" aria-label="Copy room code"></button></div>
+<button id="invite"><span class="qrIcon">▦</span> Invite</button>
+</div>
+<div class="heading"><h2 id="count"></h2><button class="link" id="manage">Manage</button></div>
+<div id="roster"></div>
+<div id="status" aria-live="polite"></div>
+<button class="gold" id="ready">I'm ready</button>
+<div class="row"><button class="link" id="leave">Leave room</button><button class="link danger" id="close">Close room</button></div>
+</section>
+<footer><p>Multiplayer · Lobby test only · v1.0.0</p><a href="https://princesszeldor.github.io/Bet-On-It/">Play on one phone ↗</a></footer>
+</main>
+<dialog id="modal" aria-labelledby="dialogTitle">
+<div class="heading"><h2 id="dialogTitle"></h2><button id="dismiss" class="link" aria-label="Close">✕</button></div>
+<div id="panel"></div>
+</dialog>
+</body></html>
