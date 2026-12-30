@@ -4,7 +4,7 @@ const h=(tag,txt="",cls="")=>{const e=document.createElement(tag);e.textContent=
 const button=(txt,fn,cls="")=>{const e=h("button",txt,cls);e.type="button";e.onclick=fn;return e};
 const box=(cls,...nodes)=>{const e=h("div","",cls);e.append(...nodes);return e};
 const panel=(title,...nodes)=>box("panel",...(title?[h("h2",title)]:[]),...nodes);
-const titles={classic:"Classic",beat:"Beat the Bet",quickfire:"Quickfire",improv:"Improv",kids:"Just for Kids",multiplayer:"Room and connections",appearance:"Appearance",audio:"Audio and motion",tutorials:"Rules and tutorials",packs:"Categories",topics:"Naming cards",personal:"Personalised cards",wild:"Wild cards",surprises:"Kids surprises"};
+const titles={fast:"Half time",extra:"Time bonus",ban:"Forbidden word",sudden:"Sudden death",team:"Tag Team",double:"Double Down",risk:"Double or nothing",duel:"Head to head",steal:"Steal",blind:"Blind bid",lock:"One shot",classic:"Classic",beat:"Beat the Bet",quickfire:"Quickfire",improv:"Improv",kids:"Just for Kids",multiplayer:"Room and connections",appearance:"Appearance",audio:"Audio and motion",tutorials:"Rules and tutorials",packs:"Categories",topics:"Naming cards",personal:"Personalised cards",wild:"Wild cards",surprises:"Kids surprises"};
 let edition="offline",record,draft,spec,page="overview",collection="topics",filter={text:"",level:"",pack:"",active:""},offset=0,dirty=false,meta={},timer=null,saveTimer;
 const drafts=new Map();
 const LEVELS=["Easy","Medium","Hard","Extreme"], TIMES=[30,45,60];
@@ -39,6 +39,15 @@ function download(name,data,type="application/json"){
  const a=h("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function exportConfig(){try{validateStudio(draft,spec,record.config);download(edition==="offline"?"studio-config.json":"multiplayer-default.json",draft);status("Configuration exported. No live game has been changed.")}catch(e){status(e.message,true)}}
+function includeClassic(data,base){
+ if(data?.edition==="multiplayer"&&data.settings?.tutorials&&typeof data.settings.tutorials==="object"&&!Array.isArray(data.settings.tutorials)){
+  for(const [key,value] of Object.entries(base.settings.tutorials||{})){
+   if(typeof value==="boolean"&&!Object.hasOwn(data.settings.tutorials,key))data.settings.tutorials[key]=value;
+  }
+ }
+ if(data?.edition==="multiplayer"&&data.settings&&base.settings.classic&&!Object.hasOwn(data.settings,"classic"))data.settings.classic=clone(base.settings.classic);
+ return data;
+}
 async function openEdition(e,restore=true){
  clearInterval(timer);status("Loading "+e+" settings…");
  clearTimeout(saveTimer);if(record&&dirty)stash();
@@ -48,7 +57,7 @@ async function openEdition(e,restore=true){
  if(!saved&&restore)try{saved=JSON.parse(localStorage.getItem(draftKey(e)))}catch{}
  draft=clone(data.config);dirty=false;
  if(saved&&saved.base===data.revision){
-  try{if(saved.config.edition===e&&saved.config.schema===1&&saved.config.settings&&saved.config.cards){draft=saved.config;dirty=JSON.stringify(draft)!==JSON.stringify(data.config)}}catch{}
+  try{if(saved.config.edition===e&&saved.config.schema===1&&saved.config.settings&&saved.config.cards){draft=includeClassic(saved.config,data.config);dirty=JSON.stringify(draft)!==JSON.stringify(data.config)}}catch{}
  }else if(saved&&saved.base!==data.revision)status("A newer version exists. The previous draft was not applied.",true);
  $("edition").value=edition;$("version").textContent="Published revision "+data.revision;$("dirty").textContent=dirty?"Unpublished edits":"No unpublished edits";
  page="overview";collection="topics";resetFilters();bulkUndo=null;render();status();
@@ -383,13 +392,13 @@ $("csvFile").onchange=async()=>{
  }catch(e){status(e.message,true)}finally{$("csvFile").value=""}
 };
 $("importFile").onchange=async()=>{
- try{const file=$("importFile").files[0];if(!file)return;if(file.size>4000000)throw Error("File too large.");const incoming=JSON.parse(await file.text());validateStudio(incoming,spec,record.config);await api(edition,{op:"validate",config:incoming});confirm("Import configuration","Replace the draft for this edition? The published version stays unchanged.",()=>{draft=incoming;clearSelection();changed();render();status("Imported configuration.")})}catch(e){status(e.message,true)}finally{$("importFile").value=""}
+ try{const file=$("importFile").files[0];if(!file)return;if(file.size>4000000)throw Error("File too large.");const incoming=includeClassic(JSON.parse(await file.text()),record.config);validateStudio(incoming,spec,record.config);await api(edition,{op:"validate",config:incoming});confirm("Import configuration","Replace the draft for this edition? The published version stays unchanged.",()=>{draft=incoming;clearSelection();changed();render();status("Imported configuration.")})}catch(e){status(e.message,true)}finally{$("importFile").value=""}
 };
 async function validateDraft(){
  try{validateStudio(draft,spec,record.config);await api(edition,{op:"validate",config:draft});status("Draft is valid and ready to publish.")}catch(e){status(e.message,true)}
 }
 function renderTester(content){
- const mode=h("select");for(const m of edition==="offline"?["classic","beat","quickfire","improv","kids"]:["beat"]){const o=h("option",titles[m]);o.value=m;mode.append(o)}
+ const mode=h("select");for(const m of edition==="offline"?["classic","beat","quickfire","improv","kids"]:["beat","classic"]){const o=h("option",titles[m]);o.value=m;mode.append(o)}
  const col=h("select"),card=h("select"),special=h("select"),risk=h("input");risk.type="checkbox";
  const target=h("input");target.type="number";target.min=1;target.max=100;target.value=5;
  const pts=h("input");pts.type="number";pts.min=-1000;pts.max=1000;pts.value=0;
@@ -428,7 +437,7 @@ function renderTester(content){
   if(m==="classic"){const c=a.classic,i=Math.max(0,["Easy","Medium","Hard","Extreme"].indexOf(current.difficulty));delta=col.value==="wild"?win?c.wildWin:-c.wildLoss:win?c.win[i]+(counted>=+target.value+c.bonusGaps[i]?c.bonus:0):-c.loss[i]}
   if(m==="classic"&&col.value!=="wild"){if(win&&["double","risk"].includes(special.value))delta=delta*2-(counted>=+target.value+a.classic.bonusGaps[Math.max(0,["Easy","Medium","Hard","Extreme"].indexOf(current.difficulty))]?a.classic.bonus:0);if(!win&&special.value==="risk")delta*=2;if(!win&&special.value==="lock")delta=0}
   if(m==="kids")delta=win?+target.value:counted;
-  score+=delta;if(edition==="multiplayer"&&!a.beat.negative)score=Math.max(0,score);phase="result";paint()
+  score+=delta;if(m==="beat"&&edition==="multiplayer"&&!a.beat.negative)score=Math.max(0,score);phase="result";paint()
  }
  mode.onchange=chooseCollection;col.onchange=chooseRows;card.onchange=reset;risk.onchange=reset;special.onchange=reset;pts.onchange=reset;people.onchange=paint;target.oninput=paint;
  content.append(panel("Set up a test",box("grid",label("Game mode",mode),label("Card type",col),label("Force a specific card",card),label("Force a modifier",special),label("Player count",people),label("Starting score",pts),label("Target",target),label("Double Down",risk)),button("Reset preview",reset)),panel("Playtest",face,clock,count,result,rule,box("row",button("Start countdown",()=>start()),button("Reveal now",()=>start(true)),button("+1 answer",()=>{if(phase==="live"){counted++;paint()}}),button("Undo",()=>{counted=Math.max(0,counted-1);paint()})),box("row",button("Time’s up",()=>{clearInterval(timer);remaining=0;phase="judge";paint()}),button("Success",()=>mark(true),"primary"),button("Miss",()=>mark(false),"danger"),button("Next turn",()=>{index++;pts.value=score;reset()}))));
