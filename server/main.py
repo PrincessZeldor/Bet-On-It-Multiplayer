@@ -10,6 +10,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
+from beat import Match, Reject, require, PACKS
 from aiohttp import web, WSMsgType
 from reportlab.graphics.barcode.qrencoder import QRCode, QRErrorCorrectLevel
 
@@ -18,15 +19,6 @@ HOST_GRACE, SEAT_GRACE, EMPTY_TTL, MAX_AGE = 30, 120, 180, 6*3600
 clock = time.monotonic
 rooms = {}
 recent = {}
-
-
-class Reject(Exception):
-    pass
-
-
-def require(ok, message):
-    if not ok:
-        raise Reject(message)
 
 
 def rate(key, limit, seconds=60):
@@ -75,6 +67,8 @@ class Room:
         self.created = clock()
         self.host = None
         self.locked = False
+        self.stage = "lobby"
+        self.game = None
         self.seats = {}
         self.revision = 0
         self.link = origin+"/#join="+self.code
@@ -92,7 +86,7 @@ class Room:
         require(all(p.name.casefold()!=name.casefold() for p in self.seats.values()), "That name is taken. Try another.")
         avatar, colour = m.get("avatar"), m.get("colour")
         require(type(avatar) is int and 0<=avatar<6 and type(colour) is int and 0<=colour<12,"Choose an avatar and colour.")
-        watching = m.get("watching") is True and bool(self.seats)
+        watching = self.stage!="lobby" or m.get("watching") is True and bool(self.seats)
         self.check_space(watching)
         taken = {s.colour for s in self.seats.values() if not s.watching}
         if not watching and colour in taken:
@@ -119,19 +113,25 @@ class Room:
 
     def snapshot(self):
         playing = [p for p in self.seats.values() if not p.watching]
-        return dict(type="room",code=self.code,host=self.host,locked=self.locked,revision=self.revision,
+        return dict(stage=self.stage,type="room",code=self.code,host=self.host,locked=self.locked,revision=self.revision,
                     seats=[p.public() for p in self.seats.values()],
                     allReady=len(playing)>=2 and all(p.ready and p.socket is not None for p in playing))
 
     async def push(self):
         self.revision+=1
-        data=json.dumps(self.snapshot())
-        async def send(ws):
+        now=clock()
+        if self.game:self.game.sync(self,now)
+        base=self.snapshot()
+        if self.stage=="setup":base["packs"]=PACKS
+        async def send(p):
+            ws=p.socket
+            if ws is None:return
+            data=json.dumps(dict(base,game=self.game.public(p.sid,now) if self.game else None))
             try:
                 await asyncio.wait_for(ws.send_str(data),2)
             except (ConnectionError,asyncio.TimeoutError,RuntimeError):
                 asyncio.create_task(ws.close())
-        await asyncio.gather(*(send(s.socket) for s in self.seats.values() if s.socket is not None))
+        await asyncio.gather(*(send(s) for s in self.seats.values() if s.socket is not None))
 
     async def end(self):
         rooms.pop(self.code,None)
@@ -142,7 +142,31 @@ class Room:
 
     async def action(self, p, m):
         op=m.get("op")
-        if op=="ready":
+        if op in ("choose","setup","start","replay","lobby"):
+            require(p.sid==self.host,"Only the host can set up a game.")
+            if op=="lobby":
+                self.game=None
+                self.stage="lobby"
+            elif op=="replay":
+                require(self.game and self.game.phase=="final","Finish the match first.")
+                self.game=Match(self,self.game.cfg)
+            elif op=="choose":
+                require(self.stage in ("lobby","setup") and self.snapshot()["allReady"],"Wait for everyone to be ready.")
+                self.stage="choose"
+            elif op=="setup":
+                require(self.stage=="choose","Choose a mode first.")
+                self.stage="setup"
+            else:
+                require(self.stage=="setup" and self.snapshot()["allReady"],"Wait for everyone to be ready.")
+                self.game=Match(self,m.get("config"))
+                self.stage="play"
+        elif op in ("bet","count","mark","check","next","pause","skip","end","swap"):
+            require(self.game is not None,"No game running.")
+            now=clock()
+            if self.game.sync(self,now):await self.push()
+            self.game.act(self,p,m,now)
+        elif op=="ready":
+            require(self.stage=="lobby","Return to the lobby first.")
             require(not p.watching and type(m.get("value")) is bool,"Only players can mark themselves ready.")
             p.ready=m["value"]
         elif op=="leave":
@@ -162,6 +186,7 @@ class Room:
                 target=self.seats.get(m.get("id")) if isinstance(m.get("id"),str) else None
                 require(target is not None,"That person has left.")
                 if op=="role":
+                    require(self.stage=="lobby","Change seats in the lobby.")
                     self.check_space(not target.watching)
                     if target.watching:
                         used={s.colour for s in self.seats.values() if not s.watching}
@@ -198,7 +223,7 @@ async def sweep():
                 await r.end()
                 continue
             r.elect(now)
-            if before!=(len(r.seats),r.host):
+            if before!=(len(r.seats),r.host) or (r.game and r.game.sync(r,now)):
                 await r.push()
     for key,q in list(recent.items()):
         if not q or q[-1]<now-60:
@@ -209,7 +234,7 @@ async def channel(req):
     origin=req.headers.get("Origin","")
     if urlsplit(origin).netloc!=req.host or urlsplit(origin).scheme not in ("http","https"):
         raise web.HTTPForbidden()
-    ws=web.WebSocketResponse(heartbeat=15,max_msg_size=2048)
+    ws=web.WebSocketResponse(heartbeat=6,max_msg_size=2048)
     await ws.prepare(req)
     r=p=None
     close_code=1000
@@ -258,6 +283,12 @@ async def channel(req):
                 async with r.lock:
                     if p.socket is not ws or r.seats.get(p.sid) is not p:
                         break
+                    if payload.get("op")=="sync":
+                        await r.push()
+                        continue
+                    if payload.get("op")=="ping":
+                        await ws.send_json({"type":"pong"})
+                        continue
                     await r.action(p,payload)
                     if p.sid not in r.seats:
                         close_code=4002 if payload.get("op")=="close" else 4000
@@ -285,7 +316,7 @@ async def channel(req):
 async def maintenance(app):
     async def loop():
         while True:
-            await asyncio.sleep(2)
+            await asyncio.sleep(.1)
             await sweep()
     task=asyncio.create_task(loop())
     yield
@@ -296,7 +327,7 @@ async def maintenance(app):
 
 
 async def health(req):
-    return web.json_response({"ok":True,"version":"1.0.0-lobby"})
+    return web.json_response({"ok":True,"version":"1.1.0-beat"})
 
 
 async def index(req):
