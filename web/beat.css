@@ -49,3 +49,8 @@
 @media(max-height:740px){#game:not([hidden]){gap:9px}.table{padding:14px;gap:8px}#game .matchNav{margin-top:-8px}.role img{width:54px}}
 @media(prefers-reduced-motion:no-preference){.winner,.win,.miss{animation:arrival .36s ease-out}@keyframes arrival{from{transform:translateY(12px);opacity:.2}}}
 #game .field:has(.choices button:nth-child(5)) .choices{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(79px,1.8fr)}
+
+body.studio-custom{background:var(--studio-background);font-size:calc(16px * var(--studio-scale))}
+body.studio-custom .table,body.studio-custom .seat,body.studio-custom button:not(.gold):not(.risk){background:var(--studio-surface);border-radius:var(--studio-radius)}
+body.studio-custom button.gold,body.studio-custom .bigNumber{background:var(--studio-button);color:#0c1024;border-radius:var(--studio-radius)}
+body.studio-still *{animation:none!important;transition:none!important}

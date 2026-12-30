@@ -106,6 +106,7 @@ function connect(handshake){
   }
   if(data.type==="room"){
    const before=state;state=data;
+   if(!before)applyStudio(data);
    message("");badge(data.locked?"LOCKED":"● LIVE");
    render();
    if(before&&before.host!==state.host)message(state.host===seat.id?"You’re the new host.":person(state.host)?.name+" is now hosting.");
@@ -119,8 +120,8 @@ function connect(handshake){
   if(ended[evt.code])return reset(ended[evt.code]);
   const auth=storage.read()||seat;
   if(!auth){badge("OFFLINE");message("Couldn’t reach the lobby. Check your connection and try again.");return}
-  if(++attempt>30)return reset("Couldn’t reconnect. Join again using the room code.");
-  $("modal").close();badge("RECONNECTING");message("Reconnecting… Your seat is held for up to two minutes.");
+  if(++attempt>Math.ceil((state?.limits?.seatGrace??120)/4)+5)return reset("Couldn’t reconnect. Join again using the room code.");
+  $("modal").close();badge("RECONNECTING");message("Reconnecting… Your seat is held temporarily.");
   $("ready").disabled=true;
   retry=setTimeout(()=>connect({op:"resume",code:auth.code,token:auth.token}),Math.min(4000,500*attempt));
  };
@@ -134,7 +135,7 @@ function render(){
  const host=state.host===me.id, players=state.seats.filter(p=>!p.watching);
  $("digits").textContent=state.code.slice(0,3)+" "+state.code.slice(3);
  $("codeTitle").textContent=state.locked?"LOCKED ROOM":"ROOM CODE";
- $("count").textContent="Players · "+players.length+" / 12";
+ $("count").textContent="Players · "+players.length+" / "+(state.limits?.players??12);
  $("manage").hidden=$("close").hidden=!host;
  $("ready").hidden=me.watching;
  $("ready").disabled=false;
@@ -207,14 +208,24 @@ if(saved&&(!invite||saved.code===invite[1]))connect({op:"resume",code:saved.code
 else if(invite)setup("join",invite[1]);
 
 // Beat the Bet. Only server snapshots change gameplay.
+function applyStudio(data){
+ const pref=data.preferences;if(!pref)return;
+ const a=pref.appearance,au=pref.audio;
+ if(a.custom){for(const [k,v] of Object.entries({background:a.background,surface:a.surface,button:a.button,radius:a.radius+"px",scale:a.textScale/100}))document.documentElement?.style.setProperty("--studio-"+k,v);document.body?.classList.add("studio-custom")}
+ for(const k of ["easy","medium","hard","extreme"])document.documentElement?.style.setProperty("--level-"+k,a[k]);
+ sound=au.music||au.effects;
+ if(music)music.volume=au.volume/100;
+ if(!au.motion)document.body?.classList.add("studio-still");
+}
 let draft=null,screenKey="",latency=0,probe=0,clockId,lastAlert="",lastWin="",sound=true,track=null;
 const music=typeof Audio==="undefined"?null:new Audio();
 if(music){music.loop=true;music.volume=.23}
 function playTrack(key){
  if(!music)return;
- if(!sound||!state||state.host!==seat?.id||document.hidden||state.game?.paused||!key){
+ if(!sound||state?.preferences?.audio?.music===false||!state||state.host!==seat?.id||document.hidden||state.game?.paused||!key){
   music.pause();return;
  }
+ const a=state.preferences?.audio;key=a?.[{challenge:"lobbyTrack",round:"roundTrack",rush:"rushTrack"}[key]]||key;
  if(track!==key){music.src="assets/"+key+".mp3";track=key}
  if(music.paused)music.play().catch(()=>{});
 }
@@ -245,9 +256,9 @@ function navButtons(){
 function rulesCopy(){return [
  detail("The player chooses their bet before seeing the category. Say the answers out loud before time runs out."),
  detail("The judge reads the card, counts correct answers without repeats, and decides whether the player succeeded."),
- detail("Accept: earn 2 points on success or lose 1. Double Down: a bigger target (or less time for a Wild task), earn 4 or lose 2."),
+ detail("Accept: earn "+state.beat.acceptWin+" points on success or lose "+state.beat.acceptLoss+". Double Down: a bigger target (or less time for a Wild task), earn "+state.beat.doubleWin+" or lose "+state.beat.doubleLoss+"."),
  detail("Special cards change a rule. Wild cards replace the usual naming challenge with a surprise task. Personal cards can be swapped with no penalty."),
- detail("The roles rotate after each turn. Everyone else watches or helps if the card asks them to.")
+ detail(state.preferences?.tutorials?.rules||"The roles rotate after each turn. Everyone else watches or helps if the card asks them to.")
 ]}
 function showRules(){dialog("How to play Beat the Bet",...rulesCopy(),control("Got it",()=>$("modal").close(),"gold"))}
 function lobbyButton(){
@@ -259,7 +270,8 @@ function lobbyButton(){
 function configure(box){
  const regular=state.packs.map((p,i)=>p.adult?-1:i).filter(i=>i>=0);
  const n=state.seats.filter(p=>!p.watching).length;
- const d=draft??={mode:"standard",rounds:n>=5?3:5,seconds:30,wild:10,specials:15,personal:true,extreme:true,adult:false,packs:regular.slice()};
+ const pref=state.beat;
+ const d=draft??={mode:"standard",rounds:n>=5?pref.largeRounds:pref.rounds,seconds:30,wild:10,specials:15,personal:true,extreme:true,adult:false,packs:regular.slice()};
  const refresh=()=>renderGame(true);
  const option=(name,on,fn)=>{
   const b=control(name,()=>{fn();refresh()},on?"opt selected":"opt");
@@ -268,8 +280,8 @@ function configure(box){
  const choices=(title,key,pairs)=>block("field",heading(title),block("choices",...pairs.map(([value,name])=>option(name,d[key]===value,()=>{d[key]=value}))));
  box.append(label("BEAT THE BET · "+n+" PLAYERS"),element("h1","Set up the game"),control("How to play",showRules,"link"),
   choices("How would you like to play?","mode",[["standard","Standard"],["wild","With Wild cards"],["custom","Customise"]]),
-  detail(d.mode==="custom"?"Choose your packs, time and twists.":"All 15 regular packs, including Extreme. 30 seconds per turn. No 18+ cards. "+(d.mode==="wild"?"Wild tasks can replace a normal bet.":"Special cards can change one rule.")),
-  choices("Turns each","rounds",[[1,"1"],[3,"3"],[5,"5"],[8,"8"],[0,"Endless"]]));
+  detail(d.mode==="custom"?"Choose your packs, time and twists.":"All regular packs. "+pref.seconds+" seconds per turn. "+(pref.extreme?"Includes Extreme. ":"")+"No 18+ cards. "+(d.mode==="wild"?"Wild tasks can replace a normal bet.":"Special cards can change one rule.")),
+  choices("Turns each","rounds",[...new Set([1,3,5,8,pref.rounds,pref.largeRounds,0])].sort((a,b)=>(a||99)-(b||99)).map(n=>[n,n?String(n):"Endless"])));
  if(d.mode==="custom"){
   const packList=block("packs");
   state.packs.forEach((p,i)=>{
@@ -314,7 +326,7 @@ function betButton(g,double){
  const title=double?"Double Down":"Accept",target=double?g.raised:g.base;
  const count=g.kind==="wild"?(double?g.seconds/2:g.seconds)+"s":"Name "+target;
  const b=playButton(title+" · "+count,"bet",double?"risk":"gold",{double});
- b.append(element("small",double?"Win 4 points · Lose 2 points":"Win 2 points · Lose 1 point"));
+ b.append(element("small","Win "+g.stakes[double?"doubleWin":"acceptWin"]+" points · Lose "+g.stakes[double?"doubleLoss":"acceptLoss"]+" points"));
  return b;
 }
 function gameCard(box,g){
@@ -339,7 +351,7 @@ function gameCard(box,g){
  if(g.paused){
   const missing=g.missing.map(id=>g.names[id]).join(" and ");
   box.append(block("table",label("GAME PAUSED"),heading(missing?"Waiting for "+missing:"Paused by the host"),
-   detail(missing?"Their seat is held for two minutes. The clock is frozen.":"The host can resume when everyone is ready.")));
+   detail(missing?"Their seat is reserved for "+state.limits.seatGrace+" seconds. The clock is frozen.":"The host can resume when everyone is ready.")));
   if(host&&missing)box.append(control("Skip this turn",()=>confirmAction("Skip this turn",g.phase==="result"?"Keep the recorded result and move on.":"Move on without awarding points.",()=>turn("skip"))));
   return;
  }
@@ -363,21 +375,22 @@ function gameCard(box,g){
   card.append(label(g.theme+" · "+g.level),
    element("b",(g.double?"DOUBLE DOWN · ":"")+(g.kind==="wild"?"WILD CARD":"NAME "+g.target),"target"),
    element("h1",g.prompt),detail(g.hint));
+  card.style.borderColor="var(--level-"+g.level?.toLowerCase()+", #556c9e)";
   box.append(card);
  }else if(phase==="result"){
   const key=g.key+"result";
   if(lastWin!==key){
    lastWin=key;
-   if(host&&sound&&typeof Audio!=="undefined")new Audio("assets/"+(g.delta>0?"success":"fail")+".mp3").play().catch(()=>{});
+   if(host&&sound&&state.preferences.audio.effects&&typeof Audio!=="undefined"){const cue=new Audio("assets/"+(g.success?"success":"fail")+".mp3");cue.volume=state.preferences.audio.effectVolume/100;cue.play().catch(()=>{})}
   }
-  box.append(block("table",label(g.delta>0?"BET BEATEN!":"BET LOST"),element("strong",(g.delta>0?"+":"")+g.delta,g.delta>0?"win":"miss"),
+  box.append(block("table",label(g.success?"BET BEATEN!":"BET LOST"),element("strong",(g.delta>0?"+":"")+g.delta,g.delta>0?"win":"miss"),
    heading(player+" · "+g.scores[g.player]+" points"),detail(g.upNext?"Up next · "+g.names[g.upNext]:"Last turn complete")));
   if(judging)box.append(playButton(g.upNext?"Next turn":"See final scores","next","gold"));
   else box.append(detail(judge+" moves the game on."));
  }
  if(["countdown","live","study"].includes(phase)){
   const time=element("strong","","clock"),bar=element("progress");
-  bar.max=phase==="countdown"?3:g.seconds;
+  bar.max=phase==="countdown"?g.countdown:g.seconds;
   card.append(time,bar);
   const end=performance.now()+g.remaining-latency;
   function tick(){
@@ -425,7 +438,7 @@ function renderGame(local=false){
  if(g)gameCard(box,g);
  else if(!host)box.append(block("table",label("PARTY LOBBY"),heading(person(state.host)?.name+" is setting up the game"),detail("You’ll see your role here when play starts.")));
  else if(state.stage==="choose"){
-  box.append(element("h1","Choose a game"),control("Beat the Bet →",()=>send("setup"),"gold"));
+  const beatMode=control(state.beat.enabled?"Beat the Bet →":"Beat the Bet · Unavailable",()=>send("setup"),"gold");beatMode.disabled=!state.beat.enabled;box.append(element("h1","Choose a game"),beatMode);
   for(const n of ["Classic","Improv","Quickfire","Just for Kids"]){
    const b=control(n+" · Coming soon");b.disabled=true;box.append(b)
   }
