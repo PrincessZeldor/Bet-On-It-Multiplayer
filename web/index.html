@@ -7,13 +7,47 @@
 <meta name="referrer" content="no-referrer">
 <title>Bet On It! · Multiplayer</title>
 <link rel="stylesheet" href="style.css?v=1.2.0">
-<link rel="stylesheet" href="beat.css?v=1.2.0"><script defer src="app.js?v=1.2.0"></script>
+<link rel="stylesheet" href="beat.css?v=1.2.0">
+<link rel="stylesheet" href="play-chooser.css?v=1">
+<script defer src="play-chooser.js?v=1"></script>
+<script defer src="app.js?v=1.2.0"></script>
 </head>
 <body>
-<main>
+<section id="boiPlayChooser" class="boi-chooser" data-edition="multiplayer" aria-labelledby="boiChooseTitle" role="main" hidden>
+  <div class="boi-choice-wrap">
+    <img class="boi-choice-logo" src="assets/logo.png" alt="Bet On It!">
+    <h1 id="boiChooseTitle" tabindex="-1">How are we playing?</h1>
+    <div class="boi-choice-options">
+      <a class="boi-choice boi-single" data-play="single" tabindex="0" href="https://princesszeldor.github.io/Bet-On-It/?play=single">
+        <span class="boi-devices" aria-hidden="true"><i></i></span>
+        <span class="boi-choice-copy">
+          <strong>Use one phone</strong>
+          <span>Play together in person. Pass the phone around.</span>
+          <small>No room code needed</small>
+        </span>
+        <span class="boi-choice-arrow" aria-hidden="true">→</span>
+      </a>
+      <a class="boi-choice boi-multi" data-play="multiplayer" tabindex="0" href="?play=multiplayer">
+        <span class="boi-devices" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="boi-choice-copy">
+          <strong>Multiplayer</strong>
+          <span>Create or join a room. Everyone uses their own phone.</span>
+          <small>Internet connection required</small>
+        </span>
+        <span class="boi-choice-arrow" aria-hidden="true">→</span>
+      </a>
+    </div>
+  </div>
+</section>
+
+<main id="boiApp">
 <header><img src="assets/logo.png" alt="Bet On It!"><span id="badge">MULTIPLAYER</span></header>
 <div id="message" role="status" hidden></div>
 <section id="home">
+<div class="boi-home-switch">
+  <span class="boi-current-edition">Multiplayer</span>
+  <a class="boi-switch-link" id="boiSwitchEdition" tabindex="0" href="https://princesszeldor.github.io/Bet-On-It/?play=single">Switch to single-phone →</a>
+</div>
 <div class="hero" aria-hidden="true"><i>✦</i><div id="cards"></div><i>✦</i></div>
 <h1>Get the crew<br><em>together.</em></h1>
 <p>One room. Up to 12 players.<br>Everyone on their own phone.</p>
@@ -46,7 +80,7 @@
 <div class="row"><button class="link" id="leave">Leave room</button><button class="link danger" id="close">Close room</button></div>
 </section>
 <section id="game" hidden></section>
-<footer><p>Multiplayer · Beat the Bet · v1.2.0</p><a href="https://princesszeldor.github.io/Bet-On-It/">Play on one phone ↗</a></footer>
+<footer><p>Multiplayer · Beat the Bet · v1.2.0</p></footer>
 </main>
 <dialog id="modal" aria-labelledby="dialogTitle">
 <div class="heading"><h2 id="dialogTitle"></h2><button id="dismiss" class="link" aria-label="Close">✕</button></div>
