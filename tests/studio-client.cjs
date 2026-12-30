@@ -3,6 +3,9 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),vm=require("nod
 const root=path.join(__dirname,"../server");
 const configs=Object.fromEntries(["offline","multiplayer"].map(e=>[e,JSON.parse(fs.readFileSync(path.join(root,e+"-default.json")))]));
 const schemas=JSON.parse(fs.readFileSync(path.join(root,"studio-schema.json")));
+// The live Studio adds Classic to old multiplayer profiles without changing shipped decks.
+schemas.multiplayer.settings.classic=structuredClone(schemas.offline.settings.classic);
+configs.multiplayer.settings.classic??=Object.fromEntries(Object.entries(schemas.multiplayer.settings.classic).map(([k,f])=>[k,structuredClone(f.default)]));
 class E{
  constructor(tag="div"){this.tagName=tag.toUpperCase();this.children=[];this.value="";this.textContent="";this.style={setProperty(){}};this.classList={toggle(){}};}
  append(...nodes){const empty=!this.children.length;this.children.push(...nodes);if(this.tagName==="SELECT"&&empty&&nodes.length)this.value=String(nodes[0].value)}
@@ -38,6 +41,12 @@ async function run(){
  await get('openEdition("multiplayer")');assert.equal(get("edition"),"multiplayer");
  assert.equal(get("draft.cards.topics[0].title"),"Countries");
  assert.equal(get("validateStudio(draft,spec,record.config).edition"),"multiplayer");
+ get('page="classic";render()');
+ assert.equal(els.pageTitle.textContent,"Classic");
+ assert.equal(get("draft.settings.classic.goal"),20);
+ get('page="test";render()');
+ const old=structuredClone(configs.multiplayer);delete old.settings.classic;
+ context.older=old;assert.equal(get("includeClassic(older,record.config).settings.classic.goal"),20);
  // Exercise difficulty-wide editor and the actual bulk dialogs.
  const byText=(el,tag,text)=>recurse(el,e=>e.tagName===tag&&e.textContent===text)[0];
  const byClass=(el,c)=>recurse(el,e=>String(e.className||"").split(" ").includes(c));
