@@ -69,26 +69,3 @@ body.studio-still *{animation:none!important;transition:none!important}
 #game .role>div,#game .table>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
 #game .role img{flex-shrink:0}
 #game .matchNav{flex-wrap:wrap}
-
-/* Illustrated examples and the live, pre-clock walkthrough */
-.lesson,.coach,.lessonArt,.lessonStage{min-width:0;overflow-wrap:anywhere;text-align:center}
-.lessonArt{display:grid;gap:8px;background:#0c132b;border-radius:17px;padding:14px;color:white}
-.sample{border-radius:11px;padding:10px;background:#243455;color:#f8fbff;font-weight:800}
-.sample0{color:var(--mint,#73ebc2);font-size:1.18rem}
-.sample1{background:#ffda58;color:#201b34}
-.sample2{border:1px solid #ff8799;color:#ffc9d6}
-.lesson .row button{flex:1}
-.lessonSkip{width:100%;min-height:46px;border:1px solid #abaccb;background:#191f40;color:#fff}
-.coach{border:2px solid #ffda58;padding:16px;gap:8px}
-.lessonStage{display:grid;gap:10px;pointer-events:none;padding:6px}
-.lessonStage>div.row:first-child,.lessonStage>.role,.lessonStage>p,.lessonStage>h2{display:none}
-.lessonStage>:is(.gold,.risk,.classicLevels,.classicNames,.table){outline:2px solid #ffda58;outline-offset:2px}
-.lessonStage.bet:has(.gold)>.table,.lessonStage.ready:has(.gold)>.table,.lessonStage.bid:has(.classicNames)>.table{filter:blur(2px);opacity:.45;max-height:44px;overflow:hidden}
-.lessonStage .table{padding:10px;gap:4px}
-#game .lessonStage button{min-height:42px;font-size:1rem}
-#game .lessonStage .classicTile{min-height:64px;padding:8px 4px}
-.lessonStage.bid>:not(.classicNames,.table),.lessonStage.bid>.classicNames~.classicNames{display:none}
-.lessonStage.bid>.classicNames>:nth-child(n+5){display:none}
-.lessonStage.bet:has(.gold)>.table,.lessonStage.ready:has(.gold)>.table,.lessonStage.bid:has(.classicNames)>.table{outline:none}
-.lesson .row{display:flex;justify-content:center}
-.lesson .row button{width:auto}
